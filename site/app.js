@@ -1,4 +1,5 @@
-import { LEAGUES, LEAGUE_KEYS, bucketOf } from './lib/markets.js';
+import { LEAGUES, LEAGUE_KEYS, bucketOf, marketsFor, statsFor } from './lib/markets.js';
+import { rateGame } from './lib/gamerate.js';
 import * as D from './lib/data.js';
 import { addLeg, entryProblems, correlationNotes, exportEntries, entriesMarkdown, ENTRY_SIZE } from './lib/entry.js';
 import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, kellyFraction, mean, arbStakes } from './lib/edge.js';
@@ -365,18 +366,22 @@ function viewArbs() {
 
 // ---------- games ----------
 function viewGames() {
-  const games = S.live.slate;
+  // Upcoming and live games first, finished games last.
+  const games = [...S.live.slate].sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
   const side = (g, t, rec, score, ml) => `<div class="team">${S.h.teams[t]?.logo ? `<img src="${esc(S.h.teams[t].logo)}" alt="" onerror="this.remove()">` : ''}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price" style="font-size:13px">${odds(ml)}</span>` : ''}</div>`;
   const mv = (cur, open, fmt = (x) => x) => (open !== null && open !== undefined && cur !== null && open !== cur ? `<div class="move">open ${fmt(open)}</div>` : '');
-  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} games &amp; odds</h1><p class="sub">Spread, total and moneyline from ${esc(games.find((g) => g.odds)?.odds.provider || 'the sportsbook')}, with where each line opened. Win % is the moneyline with the book's margin removed.</p>
+  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} games &amp; odds</h1><p class="sub">Spread, total and moneyline from ${esc(games.find((g) => g.odds)?.odds.provider || 'the sportsbook')}, with where each line opened. Win % is the moneyline with the book's margin removed. Each upcoming game is boxed <b class="over">green</b> when conditions are favorable for betting props, <b class="under">red</b> when something can break a player's normal workload, with every reason listed (▲ helps, ▼ hurts, • context).</p>
   ${games.length ? `<div class="grid g2">${games.map((g) => {
     const o = g.odds, dv = o ? devigTwoWay(o.homeML, o.awayML) : null;
     const sp = (x) => (x > 0 ? `+${x}` : `${x}`);
-    return `<div class="panel game" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">● LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span><span>${esc(g.tv || '')}</span></div>
+    const rt = g.state === 'pre' ? rateGame(S.h, S.live, g) : null;
+    const rate = rt && rt.verdict !== 'none' ? `<div class="rate ${rt.verdict}"><div class="rate-h"><b>${rt.verdict === 'good' ? 'Favorable to bet' : rt.verdict === 'bad' ? 'Unfavorable — be careful' : 'Mixed'}</b></div>${rt.reasons.map((r) => `<div class="rate-r"><span class="dot ${r.pts > 0 ? 'up' : r.pts < 0 ? 'down' : ''}">${r.pts > 0 ? '▲' : r.pts < 0 ? '▼' : '•'}</span><span>${esc(r.text)}</span></div>`).join('')}</div>` : '';
+    return `<div class="panel game ${rt ? `rate-${rt.verdict}` : ''}" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">● LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span><span>${esc(g.tv || '')}</span></div>
     ${side(g, g.away, g.awayRecord, g.as, o?.awayML)}${side(g, g.home, g.homeRecord, g.hs, o?.homeML)}
     ${o ? `<div class="odds"><div><label>Spread</label><b>${esc(g.home)} ${o.spread === null ? '–' : sp(o.spread)}</b>${mv(o.spread, o.open?.spread, sp)}</div><div><label>Total</label><b>${o.total ?? '–'}</b> <span class="small muted price">${odds(o.overOdds)}/${odds(o.underOdds)}</span>${mv(o.total, o.open?.total)}</div><div><label>Win %</label><b>${dv ? `${esc(g.home)} ${pct(dv.a)}` : '–'}</b>${mv(o.homeML, o.open?.homeML, odds)}</div></div>` : ''}
     <div class="small muted">${[g.venue, g.indoor === true ? 'indoors' : null, g.weather?.text ? `${g.weather.text}${g.weather.temp !== null ? `, ${g.weather.temp}°F` : ''}` : null, g.note].filter(Boolean).map(esc).join(' · ')}</div>
     ${g.probables ? `<div class="small">Probables: ${['away', 'home'].map((k) => (g.probables[k] ? `<a class="over" href="#/${S.league}/player/pit/${g.probables[k].id}/pk">${esc(g.probables[k].name)}</a>` : 'TBD')).join(' vs ')}</div>` : ''}
+    ${rate}
     ${g.state === 'pre' ? `<a class="more" href="#" data-game="${g.id}">Props for this game →</a>` : ''}</div>`;
   }).join('')}</div>` : `<div class="empty"><h3>No games on the schedule</h3>${S.live.next ? `Next: ${esc(S.live.next.matchup)}, ${esc(new Date(S.live.next.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))} (${esc(S.live.next.label)}).` : ''}</div>`}`;
   app.querySelectorAll('a.more').forEach((a) => { a.onclick = (e) => { e.preventDefault(); S.board.game = a.dataset.game; S.board.source = 'book'; S.board.market = 'all'; location.hash = `#/${S.league}/props`; }; });
@@ -402,22 +407,58 @@ function viewDefense(bucketArg) {
 
 // ---------- injuries ----------
 function viewInjuries() {
-  const playing = new Set(S.live.slate.filter((g) => g.state !== 'post').flatMap((g) => [g.home, g.away]));
-  const only = viewInjuries.only ?? playing.size > 0;
-  const list = S.live.injuries.filter((i) => !only || playing.has(i.team)).sort((a, b) => (a.team || '').localeCompare(b.team || '') || String(b.date).localeCompare(String(a.date)));
-  const cls = (s) => (/out|reserve|suspen|60|15|10-day/i.test(s) ? 'u' : /doubt|question|day/i.test(s) ? 'w' : 'ref');
-  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} injuries</h1><p class="sub">Official statuses with the latest note. A star sitting out changes everyone else's usage — check this before trusting a hit rate.</p>
-  <div class="controls"><div class="seg" id="io"><button data-v="1" class="${only ? 'on' : ''}">Teams playing next</button><button data-v="0" class="${only ? '' : 'on'}">All teams</button></div><span class="count">${list.length} players</span></div>
-  ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Team</th><th>Player</th><th>Status</th><th>Updated</th><th>Note</th></tr></thead><tbody>${list.map((i) => { const p = i.id && Object.values(S.h.players).map((m) => m.get(i.id)).find(Boolean); return `<tr><td>${i.team ? logo(i.team) : ''}${esc(i.team || i.teamName)}</td><td>${p ? `<a class="over" href="${playerHref(p, S.h.cfg.markets.find((m) => m.group === p.group).key)}"><b>${esc(i.name)}</b></a>` : `<b>${esc(i.name)}</b>`} <span class="muted">${esc(i.pos || '')}</span></td><td><span class="tag ${cls(i.status)}">${esc(i.status)}</span></td><td class="muted">${i.date ? esc(day(i.date)) : ''}</td><td style="white-space:normal;min-width:320px" class="small">${esc(i.note)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No injuries listed.</div>'}`;
-  $('#io').onclick = (e) => { if (e.target.dataset.v) { viewInjuries.only = e.target.dataset.v === '1'; viewInjuries(); } };
+  const st = D.starRanks(S.h), OFF = { nfl: /^(QB|RB|WR|TE|FB)$/ }[S.league];
+  const up = S.live.slate.filter((g) => g.state !== 'post').sort((a, b) => a.date.localeCompare(b.date));
+  const games = up.filter((g) => Date.parse(g.date) - Date.parse(up[0].date) < 36 * 3600000);
+  const mode = viewInjuries.mode ?? (games.length ? 'games' : 'teams');
+  const offOnly = OFF ? (viewInjuries.off ?? true) : false;
+  // 0 out, 1 doubtful, 2 questionable / day-to-day, 3 long-term (injured reserve / injured list)
+  const sev = (s) => (/reserve|injured list|\d+-day|\bIL\b/i.test(s) ? 3 : /out|suspen/i.test(s) ? 0 : /doubt/i.test(s) ? 1 : 2);
+  const find = (i) => (i.id && Object.values(S.h.players).map((m) => m.get(i.id)).find(Boolean)) || null;
+  const byTeam = new Map();
+  for (const i of S.live.injuries) {
+    if (!i.team || (offOnly && !OFF.test(i.pos || ''))) continue;
+    const p = find(i), rank = (p && st.get(p.id)) || null;
+    if (!byTeam.has(i.team)) byTeam.set(i.team, []);
+    byTeam.get(i.team).push({ ...i, p, rank, sev: sev(i.status) });
+  }
+  for (const l of byTeam.values()) l.sort((a, b) => a.sev - b.sev || (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(b.date).localeCompare(String(a.date)));
+  const one = (i) => {
+    const part = (String(i.note).match(/\(([^)]{2,30})\)/) || [])[1];
+    const name = i.p ? `<a href="${playerHref(i.p, S.h.cfg.markets.find((m) => m.group === i.p.group).key)}"><b>${esc(i.name)}</b></a>` : `<b>${esc(i.name)}</b>`;
+    return `<div class="inj s${i.sev}"><div class="inj-top"><span>${name} <span class="muted small">${esc(i.pos || '')}</span>${i.rank && i.rank <= D.STAR_COUNT[S.league] ? ` <span class="star" data-tip="Popularity rank among offensive players">${i.rank}</span>` : ''}</span><span class="tag ${i.sev === 0 || i.sev === 3 ? 'u' : 'w'}">${esc(i.status)}</span></div>
+    <div class="small muted">${part ? `<b class="inj-part">${esc(part)}</b> · ` : ''}${i.date ? `updated ${esc(day(i.date))}` : ''}</div>${String(i.note).length > 24 ? `<div class="small inj-note">${esc(i.note)}</div>` : ''}</div>`;
+  };
+  const team = (t) => {
+    const l = byTeam.get(t) || [], now = l.filter((i) => i.sev < 3), long = l.filter((i) => i.sev === 3);
+    const n = (k) => l.filter((i) => i.sev === k).length;
+    const sum = [[n(0), 'out'], [n(1), 'doubtful'], [n(2), 'questionable'], [long.length, 'long-term']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(' · ');
+    return `<div class="inj-team" style="border-top:3px solid #${esc(S.h.teams[t]?.color || '2b2b2b')}"><div class="inj-th">${logo(t)}<b>${esc(S.h.teams[t]?.name || t)}</b><span class="muted small">${sum || 'no one listed'}</span></div>
+    ${now.map(one).join('') || '<div class="small muted inj-none">No one out or questionable.</div>'}
+    ${long.length ? `<details class="inj-long"><summary>Long-term / injured reserve (${long.length})</summary>${long.map(one).join('')}</details>` : ''}</div>`;
+  };
+  const shown = mode === 'games' ? games.length * 2 : byTeam.size;
+  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} injuries</h1>
+  <p class="sub">Grouped by game so you can see both sides at once. <span class="tag u">Out</span> will not play, <span class="tag w">Questionable</span> / <span class="tag w">Day-To-Day</span> may or may not. The red number badge marks a popular offensive player — when he sits, his teammates' usage changes.</p>
+  <div class="controls"><div class="seg" id="im"><button data-v="games" class="${mode === 'games' ? 'on' : ''}">By game</button><button data-v="teams" class="${mode === 'teams' ? 'on' : ''}">All teams</button></div>
+  ${OFF ? `<div class="seg" id="ioff"><button data-v="1" class="${offOnly ? 'on' : ''}">Offense only</button><button data-v="0" class="${offOnly ? '' : 'on'}">All positions</button></div>` : ''}<span class="count">${shown} teams</span></div>
+  ${mode === 'games' ? (games.length ? games.map((g) => `<div class="panel inj-game"><div class="inj-head"><span class="inj-match">${logo(g.away)}<b>${esc(g.away)}</b><span class="muted">@</span>${logo(g.home)}<b>${esc(g.home)}</b></span><span class="muted small">${esc(when(g.date))}${g.odds?.details ? ` · ${esc(g.odds.details)}` : ''}${g.odds?.total ? ` · total ${g.odds.total}` : ''}</span></div><div class="inj-cols">${team(g.away)}${team(g.home)}</div></div>`).join('') : '<div class="empty">No upcoming games. Switch to “All teams”.</div>')
+    : (byTeam.size ? `<div class="inj-grid">${[...byTeam.keys()].sort().map((t) => `<div class="panel inj-game">${team(t)}</div>`).join('')}</div>` : '<div class="empty">No injuries listed.</div>')}`;
+  $('#im').onclick = (e) => { if (e.target.dataset.v) { viewInjuries.mode = e.target.dataset.v; viewInjuries(); } };
+  if ($('#ioff')) $('#ioff').onclick = (e) => { if (e.target.dataset.v) { viewInjuries.off = e.target.dataset.v === '1'; viewInjuries(); } };
 }
 
 // ---------- player ----------
 function viewPlayer(group, id, marketKey, lineArg) {
   const p = S.h.players[group]?.get(id);
   if (!p) { app.innerHTML = '<div class="empty"><h3>Player not found</h3>No games this season.</div>'; return; }
-  const markets = S.h.cfg.markets.filter((m) => m.group === group);
-  const market = S.h.marketByKey[marketKey]?.group === group ? S.h.marketByKey[marketKey] : markets[0];
+  // Only stats that belong to his position, and only ones he has actually recorded (or has a line for).
+  const groupMarkets = S.h.cfg.markets.filter((m) => m.group === group);
+  const fit = marketsFor(S.league, p, groupMarkets).filter((m) => D.playerLines(S.live, p, m.key).length || D.relevantGames(S.h, p, m.key).some((x) => x.v));
+  const markets = fit.length ? fit : groupMarkets;
+  const market = markets.find((m) => m.key === marketKey) || markets[0];
+  const okStats = statsFor(S.league, p);
+  const cols = S.h.groups[group].stats.map((k, i) => [k, i]).filter(([k]) => !okStats || !okStats.size || okStats.has(k));
   const all = D.relevantGames(S.h, p, market.key);
   const lines = D.playerLines(S.live, p, market.key), main = lines.find((l) => l.main);
   const st = (viewPlayer.st ||= { range: 10, split: 'all', vs: false, without: null, script: 'all', full: false, qb: false });
@@ -491,7 +532,7 @@ function viewPlayer(group, id, marketKey, lineArg) {
   </div>
   </div>
   <h2 style="margin-top:16px">Game log <span class="muted small" style="font-weight:400">— hover a date or a bar for the full story of that game</span></h2>
-  <div class="table-wrap" style="max-height:420px"><table><thead><tr><th>Date</th><th>Opp</th><th class="n">${esc(market.label)}</th>${grp.stats.map((s) => `<th class="n">${esc(s)}</th>`).join('')}</tr></thead><tbody>${filt(all).map((x) => `<tr data-gp="${group}|${id}|${market.key}|${line}"><td class="hov" data-gx="${x.gi}">${esc(day(x.game.d))}${x.low ? ' <span class="tag ref">LOW-USE</span>' : ''}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td class="n"><b class="${x.v > line ? 'over' : x.v < line ? 'under' : 'muted'}">${f1(x.v)}</b></td>${x.stats.map((v) => `<td class="n">${f1(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  <div class="table-wrap" style="max-height:420px"><table><thead><tr><th>Date</th><th>Opp</th><th class="n">${esc(market.label)}</th>${cols.map(([k]) => `<th class="n">${esc(k)}</th>`).join('')}</tr></thead><tbody>${filt(all).map((x) => `<tr data-gp="${group}|${id}|${market.key}|${line}"><td class="hov" data-gx="${x.gi}">${esc(day(x.game.d))}${x.low ? ' <span class="tag ref">LOW-USE</span>' : ''}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td class="n"><b class="${x.v > line ? 'over' : x.v < line ? 'under' : 'muted'}">${f1(x.v)}</b></td>${cols.map(([, i]) => `<td class="n">${f1(x.stats[i])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   ${S.league === 'nfl' ? '<p class="small muted">Only games where he recorded a stat are listed; a game with no targets or carries usually does not appear in the box score. Games marked LOW-USE (a quarterback with very few pass attempts, or a skill player with no targets or carries) stay in the hit rates shown here but are left out of the lean.</p>' : ''}`;
   const snap = (v) => Math.max(0, Math.round(v * 2) / 2);
   $('#dn').onclick = () => go(market.key, snap(line - (Number.isInteger(line) ? 0.5 : 1)));

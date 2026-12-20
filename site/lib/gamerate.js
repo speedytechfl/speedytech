@@ -55,7 +55,7 @@ export function scoreGame(league, g, inj = [], b2b = []) {
   if (!o) add(0, 'No odds posted yet.');
   const score = out.reduce((s, r) => s + r.pts, 0);
   const worst = Math.min(0, ...out.map((r) => r.pts));
-  const verdict = !o ? 'none' : score <= -1.5 || worst <= -2 ? 'bad' : score >= 1 ? 'good' : 'mixed';
+  const verdict = !o ? 'none' : score <= -1.5 || worst <= -2 ? 'bad' : score >= 1 && worst > -1 ? 'good' : 'mixed';
   return { score, verdict, reasons: out.sort((a, b) => a.pts - b.pts) };
 }
 

@@ -1,5 +1,5 @@
 // Data loading + every number the dashboard shows. No DOM in here.
-import { LEAGUES, marketValue, statIndexOf, bucketOf } from './markets.js';
+import { LEAGUES, marketValue, statIndexOf, bucketOf, statsFor } from './markets.js';
 import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket, verdictOf, confirmDir, lineMove, isLowUsage } from './edge.js';
 
 const cache = { history: {}, live: {} };
@@ -626,7 +626,9 @@ export function gameContext(h, player, marketKey, x, line) {
   if (h.league === 'mlb' && player.group === 'pit' && !x.started) notes.push('Relief appearance.');
   if (x.low) notes.unshift(`${x.low} Left out of the lean.`);
   if (g.t === 3) notes.push('Postseason game.');
-  const s = (k) => x.stats[h.groups[player.group].idx[k]];
+  const fits = statsFor(h.league, player);
+  // A stat outside his position reads as 0, so its part of the line is left out.
+  const s = (k) => (fits && fits.size && !fits.has(k) ? 0 : x.stats[h.groups[player.group].idx[k]]);
   let statLine;
   if (h.league === 'nba') statLine = [`${s('min')} MIN`, `${s('pts')} PTS`, `${s('reb')} REB`, `${s('ast')} AST`, `${s('fg3m')}-${s('fg3a')} 3PT`, `${s('fgm')}-${s('fga')} FG`, `${s('ftm')}-${s('fta')} FT`, `${s('stl')} STL`, `${s('blk')} BLK`, `${s('tov')} TO`];
   else if (h.league === 'nfl') statLine = [s('passAtt') ? `${s('passCmp')}/${s('passAtt')}, ${s('passYds')} pass yds, ${s('passTD')} TD, ${s('passInt')} INT` : null, s('rushAtt') ? `${s('rushAtt')} rush, ${s('rushYds')} yds, ${s('rushTD')} TD` : null, s('targets') || s('rec') ? `${s('rec')} rec on ${s('targets')} targets, ${s('recYds')} yds, ${s('recTD')} TD` : null, s('tackles') ? `${s('tackles')} tackles, ${s('sacks')} sacks` : null, s('fga') ? `${s('fgm')}/${s('fga')} FG, ${s('kickPts')} pts` : null].filter(Boolean);

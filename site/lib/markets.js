@@ -116,3 +116,31 @@ export function bucketOf(league, group, pos, started) {
   if (league === 'mlb') return group === 'bat' ? 'BAT' : started ? 'SP' : null;
   return null;
 }
+
+// ---------- stats that belong to a position ----------
+// A quarterback can be credited with a tackle after an interception, but it is
+// not a stat anyone should be shown for him. NFL stats are limited by position;
+// NBA and MLB players all share the stats of their group.
+const NFL_FAMILY = {
+  pass: ['passCmp', 'passAtt', 'passYds', 'passTD', 'passInt'],
+  rush: ['rushAtt', 'rushYds', 'rushTD', 'rushLong'],
+  rec: ['rec', 'recYds', 'recTD', 'recLong', 'targets'],
+  def: ['tackles', 'soloTackles', 'sacks', 'defInt'],
+  kick: ['fgm', 'fga', 'xpm', 'kickPts'],
+  ball: ['fumLost'],
+};
+const NFL_POS = { QB: ['pass', 'rush', 'ball'], RB: ['rush', 'rec', 'ball'], FB: ['rush', 'rec', 'ball'], WR: ['rec', 'rush', 'ball'], TE: ['rec', 'ball'], K: ['kick'], PK: ['kick'], P: [], LS: [] };
+const NFL_OFFENSE_LINE = new Set(['OT', 'OG', 'G', 'T', 'C', 'OL']);
+
+/** Stat keys that make sense for this player, or null when every stat of his group does. */
+export function statsFor(league, player) {
+  if (league !== 'nfl' || !player?.p) return null;
+  if (NFL_OFFENSE_LINE.has(player.p)) return new Set();
+  const fams = NFL_POS[player.p] || ['def'];
+  return new Set(fams.flatMap((f) => NFL_FAMILY[f]));
+}
+/** The markets worth showing for this player. */
+export function marketsFor(league, player, markets) {
+  const ok = statsFor(league, player);
+  return ok ? markets.filter((m) => m.sum.every((k) => ok.has(k))) : markets;
+}
