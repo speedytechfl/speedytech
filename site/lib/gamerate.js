@@ -21,7 +21,7 @@ export function scoreGame(league, g, inj = [], b2b = []) {
   const add = (pts, text) => out.push({ pts, text });
   if (o && o.spread !== null && o.spread !== undefined && c.blowout) {
     const fav = o.spread < 0 ? g.home : g.away, by = Math.abs(o.spread);
-    if (by >= c.blowout) add(-2, `${fav} favored by ${by}: blowout risk. Starters may sit late.`);
+    if (by >= c.blowout) add(-2, `${fav} favored by ${by}: blowout risk. ${league === 'nfl' ? 'The leader runs the ball late; passing numbers can stall.' : 'Starters may sit late.'}`);
     else if (by <= c.close) add(1, `Close game expected (${by === 0 ? 'pick’em' : `${fav} by ${by}`}): starters play full minutes.`);
     else add(0, `${fav} favored by ${by}: normal game expected.`);
   }

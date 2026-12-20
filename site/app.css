@@ -246,3 +246,11 @@ input.theirs{width:74px;text-align:center;background:var(--bg);color:var(--text)
 .game a.more{color:var(--text);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
 
 .chip.app{border-color:var(--gold);color:var(--gold)}.chip.app.on{background:var(--gold);color:#000;border-color:var(--gold)}
+
+/* game-time filter */
+.slotbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 10px; }
+.slotbar .lbl { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.slotbar .seg button .n { opacity: .7; font-weight: 400; margin-left: 3px; }
+.slotbar .seg button.on { background: var(--text); color: #000; }
+.slotbar .seg button:disabled { opacity: .35; cursor: default; }
+@media (max-width: 700px) { .slotbar .seg { width: 100%; } .slotbar .seg button { flex: 1; padding: 8px 4px; font-size: 12px; } }

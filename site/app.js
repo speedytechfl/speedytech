@@ -14,10 +14,23 @@ const odds = (a) => (a === null || a === undefined ? '–' : a > 0 ? `+${a}` : `
 const f1 = (v) => (v === null || v === undefined ? '–' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 // Times are shown in the viewer's own timezone, and say which one.
 const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+// ---------- game-time filter (Eastern time, the way slates are named) ----------
+const etHour = (iso) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(iso)));
+const slotOf = (iso) => { const h = etHour(iso); return h < 15 ? 'early' : h < 19 ? 'late' : 'night'; };
+const SLOTS = [['early', '1 PM games', 'Early games', 'Starts before 3 PM Eastern'], ['late', '4 PM games', 'Afternoon games', 'Starts 3 PM to 7 PM Eastern'], ['night', 'Night games', 'Night games', 'Starts 7 PM Eastern or later']];
+const slotCounts = () => (S.live?.slate || []).filter((g) => g.state !== 'post').reduce((m, g) => { m[slotOf(g.date)]++; return m; }, { early: 0, late: 0, night: 0 });
+const slotNow = () => (S.slot !== 'all' && slotCounts()[S.slot] ? S.slot : 'all');
+const inSlot = (g) => { const s = slotNow(); return s === 'all' || (!!g && slotOf(g.date) === s); };
+function slotBar() {
+  const c = slotCounts(), total = c.early + c.late + c.night, now = slotNow();
+  if (!total) return '';
+  return `<div class="slotbar"><span class="lbl">Game time</span><span class="seg">${[['all', 'All games', 'All games', 'Every game', total], ...SLOTS.map((x) => [...x, c[x[0]]])].map(([k, nfl, other, tip, n]) => `<button data-slot="${k}" class="${now === k ? 'on' : ''}" ${n ? '' : 'disabled'} data-tip="${tip}">${S.league === 'nfl' ? nfl : other} <span class="n">${n}</span></button>`).join('')}</span></div>`;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest?.('button[data-slot]'); if (!b || b.disabled) return; S.slot = b.dataset.slot; store.set('slot', S.slot); route(); });
 const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
-const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'pop', dir: -1, limit: 250, win: store.get('win', 'l10'), minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), app: store.get('app', 'PrizePicks'), breakEven: store.get('breakEven', 0.5425), unit: store.get('unit', 10), theirs: store.get('theirs', {}) };
+const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'pop', dir: -1, limit: 250, win: store.get('win', 'l10'), minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), slot: store.get('slot', 'all'), app: store.get('app', 'PrizePicks'), breakEven: store.get('breakEven', 0.5425), unit: store.get('unit', 10), theirs: store.get('theirs', {}) };
 const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['arbs', 'Arbs & middles'], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries'], ['track', 'Track record']];
 
 // ---------- small render helpers ----------
@@ -131,6 +144,7 @@ function viewBoard() {
   const appsNow = D.dfsApps(S.live), appName = appsNow.includes(S.app) ? S.app : appsNow[0];
   if (b.source === 'app' && !appName) b.source = 'book';
   let rows = b.source === 'app' ? D.appRows(S.h, S.live, appName) : b.source === 'book' ? D.bookRows(S.h, S.live) : D.referenceRows(S.h, S.live, b.market);
+  rows = rows.filter((r) => inSlot(r.game));
   const games = [...new Map(rows.filter((r) => r.game).map((r) => [r.game.id, r.game])).values()].sort((x, y) => x.date.localeCompare(y.date));
   const have = new Set(rows.map((r) => r.marketKey));
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
@@ -165,7 +179,7 @@ function viewBoard() {
   const mk = (b.source !== 'ref' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} props board</h1>
-  <p class="sub"><b class="over">Green</b> = over is hitting. <b class="under">Red</b> = under is hitting. Tap a player to see why.${b.source === 'book' ? '' : ' Lines marked REF are estimates, not sportsbook lines.'}<span class="detail"> ${stars ? `Showing the top ${D.STAR_COUNT[S.league]} offensive players, biggest names first. ` : ''}Overs are listed first, unders last. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : ''}</span></p>
+  ${slotBar()}<p class="sub"><b class="over">Green</b> = over is hitting. <b class="under">Red</b> = under is hitting. Tap a player to see why.${b.source === 'book' ? '' : ' Lines marked REF are estimates, not sportsbook lines.'}<span class="detail"> ${stars ? `Showing the top ${D.STAR_COUNT[S.league]} offensive players, biggest names first. ` : ''}Overs are listed first, unders last. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : ''}</span></p>
   ${top.rows.length ? `<div class="topplays"><div class="tp-head"><b>Top plays</b> <span class="muted small">${top.staked ? 'best bets right now' : 'strongest leans right now'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.bet?.units ? r.bet.side : r.why.verdict; const reason = r.why.list.find((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0); return `<a class="tp" href="${playerHref(r.player, r.marketKey, r.line)}"><div class="tp-top"><b>${esc(r.player.n)}</b>${r.bet?.units ? `<span class="tag o">${r.bet.units}u</span>` : ''}</div><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div><div class="tp-pick"><span class="tag ${side === 'over' ? 'o' : 'u'}">${side.toUpperCase()}</span> <b>${r.line}</b> ${esc(r.market.label)}${r.bet?.units ? ` <span class="price muted">${odds(r.bet.price)}</span>` : ''}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(reason.text) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     ${popSeg()}
@@ -372,7 +386,7 @@ function viewPickem() {
   const apps = [...new Set((S.live.lines?.dfs || []).flatMap((d) => d.apps.map((a) => a.app)))].sort((a, b) => (b === 'PrizePicks') - (a === 'PrizePicks') || a.localeCompare(b));
   const app0 = apps.includes(S.app) ? S.app : S.app === 'manual' || !apps.length ? 'manual' : apps[0];
   const closest = (list, to) => list.reduce((best, v) => (Math.abs(v - to) < Math.abs(best - to) ? v : best), list[0]);
-  const rows = D.bookRows(S.h, S.live).filter((r) => (S.pop !== 'stars' || D.isStarRow(S.h, r))).map((r) => {
+  const rows = D.bookRows(S.h, S.live).filter((r) => (S.pop !== 'stars' || D.isStarRow(S.h, r))).filter((r) => inSlot(r.game)).map((r) => {
     const k = `${S.league}|${r.player.id}|${r.marketKey}`;
     const typed = S.theirs[k]?.gid === r.game?.id ? S.theirs[k].line : null;
     const mine = dfs.get(`${r.player.group}:${r.player.id}:${r.marketKey}`) || [];
@@ -398,7 +412,7 @@ function viewPickem() {
   const short = { PrizePicks: 'PP', Underdog: 'UD', 'DraftKings Pick6': 'P6', ParlayPlay: 'Parlay' };
   const priced = rows.some((x) => x.r.mkt);
   app.innerHTML = `${stateBanner()}<h1>Pick'em edge finder</h1>
-  <p class="sub">${apps.length ? `Your app's line next to the sportsbook's line. A <b>gap</b> is the edge: app line <b class="over">lower</b> than the book = take the <b class="over">over</b>, <b class="under">higher</b> = take the <b class="under">under</b>.` : 'Type the line your app shows in <b>App line</b>. <b class="over">Green</b> = worth taking at your payout.'} <span class="detail">"Fair" is the sportsbook's own price with its margin removed, re-priced at the app's line when the sportsbook prices it. Without a sportsbook price (NFL on the free feed) only the gap is shown. Always confirm the line in your app before entering.</span></p>
+  ${slotBar()}<p class="sub">${apps.length ? `Your app's line next to the sportsbook's line. A <b>gap</b> is the edge: app line <b class="over">lower</b> than the book = take the <b class="over">over</b>, <b class="under">higher</b> = take the <b class="under">under</b>.` : 'Type the line your app shows in <b>App line</b>. <b class="over">Green</b> = worth taking at your payout.'} <span class="detail">"Fair" is the sportsbook's own price with its margin removed, re-priced at the app's line when the sportsbook prices it. Without a sportsbook price (NFL on the free feed) only the gap is shown. Always confirm the line in your app before entering.</span></p>
   <div class="controls">
     ${popSeg()}
     <label>App <select id="papp">${apps.map((a) => `<option value="${esc(a)}" ${app0 === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}<option value="manual" ${app0 === 'manual' ? 'selected' : ''}>Type my own lines</option></select></label>
@@ -425,11 +439,11 @@ function viewPickem() {
 
 // ---------- arbitrage & middles ----------
 function viewArbs() {
-  const { arbs, middles, books } = D.arbRows(S.h, S.live);
+  const all = D.arbRows(S.h, S.live), books = all.books, arbs = all.arbs.filter((x) => inSlot(x.game)), middles = all.middles.filter((x) => inSlot(x.game));
   const who = (x) => `<a href="${playerHref(x.player, x.market.key, x.over.line)}"><div class="who"><b>${esc(x.player.n)}</b><span>${logo(x.player.t)}${esc(x.player.t)}${x.game ? ` · ${esc(when(x.game.date))}` : ''}</span></div></a>`;
   const leg = (l, side) => `${side} ${l.line} <span class="price">${odds(l.price)}</span> <span class="muted small">${esc(l.book)}</span>`;
   app.innerHTML = `${stateBanner()}<h1>Arbitrage &amp; middles</h1>
-  <p class="sub"><b>Arbitrage</b> = profit either way, using two books. <b>Middle</b> = win both bets if he lands in between. <span class="detail">Both need prices from two different sportsbooks.</span></p>
+  ${slotBar()}<p class="sub"><b>Arbitrage</b> = profit either way, using two books. <b>Middle</b> = win both bets if he lands in between. <span class="detail">Both need prices from two different sportsbooks.</span></p>
   ${books.length < 2 ? `<div class="banner">Only one priced book is loaded right now${books.length ? ` (${esc(books.join(', '))})` : ''}, so there is nothing to compare. One book never pays a profit on both of its own sides. To scan automatically, add an Odds API key (see How it works). Until then, type any two prices you see in your apps into the <a class="over" href="#/tools">arbitrage calculator</a>.</div>` : ''}
   <h2>Arbitrage (${arbs.length})</h2>
   ${arbs.length ? `<div class="table-wrap" style="max-height:none"><table><thead><tr><th class="sticky">Player</th><th>Prop</th><th>Over</th><th>Under</th><th class="n">Stake split per $100</th><th class="n">Guaranteed</th></tr></thead><tbody>${arbs.map((x) => `<tr><td class="sticky">${who(x)}</td><td>${esc(x.market.label)}</td><td>${leg(x.over, 'Over')}</td><td>${leg(x.under, 'Under')}</td><td class="n">${money(x.stakeOver)} / ${money(x.stakeUnder)}</td><td class="n"><b class="over">+${money(x.profit)} (${signed(x.roi)})</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None right now.</p>'}
@@ -441,10 +455,10 @@ function viewArbs() {
 // ---------- games ----------
 function viewGames() {
   // Upcoming and live games first, finished games last.
-  const games = [...S.live.slate].sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
+  const games = S.live.slate.filter(inSlot).sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
   const side = (g, t, rec, score, ml) => `<div class="team">${S.h.teams[t]?.logo ? `<img src="${esc(S.h.teams[t].logo)}" alt="" onerror="this.remove()">` : ''}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price" style="font-size:13px">${odds(ml)}</span>` : ''}</div>`;
   const mv = (cur, open, fmt = (x) => x) => (open !== null && open !== undefined && cur !== null && open !== cur ? `<div class="move">open ${fmt(open)}</div>` : '');
-  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} games &amp; odds</h1><p class="sub"><b class="over">Green box</b> = good conditions to bet. <b class="under">Red box</b> = something can go wrong. The reasons are inside each box. <span class="detail">▲ helps, ▼ hurts, • context. Win % is the moneyline with the book's margin removed.</span></p>
+  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} games &amp; odds</h1>${slotBar()}<p class="sub"><b class="over">Green box</b> = good conditions to bet. <b class="under">Red box</b> = something can go wrong. The reasons are inside each box. <span class="detail">▲ helps, ▼ hurts, • context. Win % is the moneyline with the book's margin removed.</span></p>
   ${games.length ? `<div class="grid g2">${games.map((g) => {
     const o = g.odds, dv = o ? devigTwoWay(o.homeML, o.awayML) : null;
     const sp = (x) => (x > 0 ? `+${x}` : `${x}`);
@@ -490,7 +504,7 @@ async function viewTrack() {
 // ---------- injuries ----------
 function viewInjuries() {
   const st = D.starRanks(S.h), OFF = { nfl: /^(QB|RB|WR|TE|FB)$/ }[S.league];
-  const up = S.live.slate.filter((g) => g.state !== 'post').sort((a, b) => a.date.localeCompare(b.date));
+  const up = S.live.slate.filter((g) => g.state !== 'post').filter(inSlot).sort((a, b) => a.date.localeCompare(b.date));
   const games = up.filter((g) => Date.parse(g.date) - Date.parse(up[0].date) < 20 * 3600000);
   const mode = viewInjuries.mode ?? (games.length ? 'games' : 'teams');
   const offOnly = OFF ? (viewInjuries.off ?? true) : false;
@@ -521,7 +535,7 @@ function viewInjuries() {
   };
   const shown = mode === 'games' ? games.length * 2 : byTeam.size;
   app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} injuries</h1>
-  <p class="sub"><span class="tag u">Out</span> will not play. <span class="tag w">Questionable</span> might. A gold number marks a popular player — when he sits, teammates get more.</p>
+  ${slotBar()}<p class="sub"><span class="tag u">Out</span> will not play. <span class="tag w">Questionable</span> might. A gold number marks a popular player — when he sits, teammates get more.</p>
   <div class="controls"><div class="seg" id="im"><button data-v="games" class="${mode === 'games' ? 'on' : ''}">By game</button><button data-v="teams" class="${mode === 'teams' ? 'on' : ''}">All teams</button></div>
   ${OFF ? `<div class="seg" id="ioff"><button data-v="1" class="${offOnly ? 'on' : ''}">Offense only</button><button data-v="0" class="${offOnly ? '' : 'on'}">All positions</button></div>` : ''}<span class="count">${shown} teams</span></div>
   ${mode === 'games' ? (games.length ? games.map((g) => `<div class="panel inj-game"><div class="inj-head"><span class="inj-match">${logo(g.away)}<b>${esc(g.away)}</b><span class="muted">@</span>${logo(g.home)}<b>${esc(g.home)}</b></span><span class="muted small">${esc(when(g.date))}${g.odds?.details ? ` · ${esc(g.odds.details)}` : ''}${g.odds?.total ? ` · total ${g.odds.total}` : ''}</span></div><div class="inj-cols">${team(g.away)}${team(g.home)}</div></div>`).join('') : '<div class="empty">No upcoming games. Switch to “All teams”.</div>')
