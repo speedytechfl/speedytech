@@ -38,6 +38,13 @@ function roleTag(p) {
   if (Math.abs(a - b) < 3 || Math.abs(a - b) / b < 0.15) return '';
   return ` <span class="tag w" data-tip="Minutes: last 5 avg ${a.toFixed(1)} vs season ${b.toFixed(1)}. His role has changed, so older games are less relevant.">MIN ${a > b ? '▲' : '▼'}</span>`;
 }
+/** Last-10 strip: one bar per game, oldest to newest, coloured against the line. Bars open the hover card. */
+function spark(p, marketKey, line, n = 10, w = 86, h = 26) {
+  const g = D.relevantGames(S.h, p, marketKey).slice(0, n).reverse();
+  if (!g.length) return '';
+  const max = Math.max(line || 0, ...g.map((x) => x.v), 1), bw = w / n, y = (v) => 2 + (h - 4) * (1 - v / max);
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" data-gp="${p.group}|${p.id}|${marketKey}|${line ?? ''}">${g.map((x, i) => `<rect data-gi="${g.length - 1 - i}" x="${(n - g.length + i) * bw + 1}" y="${Math.min(y(x.v), h - 3)}" width="${bw - 2}" height="${Math.max(2, h - 1 - y(x.v))}" rx="1.5" fill="${line === null || line === undefined ? 'var(--muted)' : x.v > line ? 'var(--over)' : x.v < line ? 'var(--under)' : 'var(--push)'}"/>`).join('')}${line !== null && line !== undefined ? `<line x1="0" x2="${w}" y1="${y(line)}" y2="${y(line)}" stroke="var(--text)" stroke-width="1" stroke-dasharray="2 2" opacity=".7"/>` : ''}</svg>`;
+}
 const injTag = (i) => (i ? ` <span class="tag w" data-tip="${esc(i.status)} — ${esc(i.note)}">${esc(i.status.toUpperCase().slice(0, 12))}</span>` : '');
 const playerHref = (p, m, line) => `#/${S.league}/player/${p.group}/${p.id}/${m}${line !== undefined && line !== null ? `/${line}` : ''}`;
 
@@ -108,11 +115,13 @@ function viewBoard() {
   const key = SORTS[b.sort] || SORTS.edge;
   rows.sort((x, y) => { const a = key(x), c = key(y); if (a === null || a === undefined) return 1; if (c === null || c === undefined) return -1; return typeof a === 'string' ? b.dir * a.localeCompare(c) : b.dir * (a - c); });
   const priced = rows.some((r) => r.mkt);
+  const top = b.q ? { rows: [] } : D.topPlays(rows);
   const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? 'sorted' : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${label}${b.sort === k ? (b.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
   const mk = b.source === 'book' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets;
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} props board</h1>
   <p class="sub">Every hit rate is how often the player went <b>over</b> the line. Green = overs hitting, red = unders hitting. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : 'These are <b>reference lines</b> (last-10 average), not sportsbook lines — open a player to set the real line.'}</p>
+  ${top.rows.length ? `<div class="topplays"><div class="tp-head"><b>Top plays</b> <span class="muted small">${top.staked ? 'strongest suggested stakes right now — price, reasons and recent form all agree' : 'strongest leans by reasons (no prices posted, so no stakes)'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.bet?.units ? r.bet.side : r.why.verdict; const reason = r.why.list.find((x) => x.dir === (side === 'over' ? 1 : -1)); return `<a class="tp" href="${playerHref(r.player, r.marketKey, r.line)}"><div class="tp-top"><b>${esc(r.player.n)}</b>${r.bet?.units ? `<span class="tag o">${r.bet.units}u</span>` : ''}</div><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${r.isHome ? 'vs' : '@'} ${esc(r.opp)}` : ''}</div><div class="tp-pick"><span class="tag ${side === 'over' ? 'o' : 'u'}">${side.toUpperCase()}</span> <b>${r.line}</b> ${esc(r.market.label)}${r.bet?.units ? ` <span class="price muted">${odds(r.bet.price)}</span>` : ''}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(reason.text) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     <div class="seg" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}">Sportsbook lines</button><button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}">All players</button></div>
     <select id="mkt">${b.source === 'book' ? '<option value="all">All markets</option>' : ''}${mk.map((m) => `<option value="${m.key}" ${b.market === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
@@ -123,7 +132,7 @@ function viewBoard() {
   </div>
   ${rows.length ? `<div class="table-wrap"><table><thead><tr>
     ${th('player', 'Player', 'sticky')}<th>Prop</th>${th('line', 'Line')}${priced ? `<th class="n" data-tip="Sportsbook price for over / under">O / U</th>${th('implied', 'Mkt', 'n', "The sportsbook's own probability of the over with its margin removed")}` : ''}
-    ${th('l5', 'L5', 'c')}${th('l10', 'L10', 'c')}${th('l20', 'L20', 'c')}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c', 'Games against this opponent this season')}${th('split', 'H/A', 'c', 'Only home games if he is home next, only away games if away')}
+    <th class="c" data-tip="His last 10 games, oldest to newest, against this line. Hover a bar for that game.">Last 10</th>${th('l5', 'L5', 'c')}${th('l10', 'L10', 'c')}${th('l20', 'L20', 'c')}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c', 'Games against this opponent this season')}${th('split', 'H/A', 'c', 'Only home games if he is home next, only away games if away')}
     ${th('avg', 'L10 avg', 'n', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c')}${th('dvp', 'Opp', 'c', 'How much the opponent allows to this position in this stat. Green = generous, red = stingy.')}
     ${th('why', 'Reasons', 'c', 'How many independent factors point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top reasons; open the player for all of them.')}
     ${priced ? th('play', 'Play', 'c', 'Suggested stake in units (1 unit = 1% of bankroll) from quarter-Kelly on the conservative estimate, at the posted price. Pass = the price does not pay enough for the estimated chance.') : ''}
@@ -148,7 +157,7 @@ const boardRow = (priced) => (r) => {
   <td>${esc(r.market.label)} ${leanTag(r)}</td>
   <td class="n"><b>${r.line}</b>${r.reference ? ' <span class="tag ref">REF</span>' : ''}${moved}</td>
   ${priced ? `<td class="n price">${b ? `${odds(b.o)} / ${odds(b.u)}` : '–'}</td><td class="n">${r.mkt ? pct(r.mkt.over) : '–'}</td>` : ''}
-  <td class="c">${hrCell(r.l5)}</td><td class="c">${hrCell(r.l10)}</td><td class="c">${hrCell(r.l20)}</td><td class="c">${hrCell(r.season)}</td><td class="c">${hrCell(r.vsOpp)}</td><td class="c">${hrCell(r.split)}</td>
+  <td class="c">${spark(r.player, r.marketKey, r.line)}</td><td class="c">${hrCell(r.l5)}</td><td class="c">${hrCell(r.l10)}</td><td class="c">${hrCell(r.l20)}</td><td class="c">${hrCell(r.season)}</td><td class="c">${hrCell(r.vsOpp)}</td><td class="c">${hrCell(r.split)}</td>
   <td class="n">${f1(r.l10.avg)} <span class="${diff >= 0 ? 'over' : 'under'} small">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}</span></td>
   <td class="c">${r.streak.length >= 2 ? `<span class="${r.streak.side}">${r.streak.side === 'over' ? 'O' : 'U'}${r.streak.length}</span>` : '<span class="faint">–</span>'}</td>
   <td class="c">${rankCell(r.dvp, r.dvpTeams)}</td>
@@ -194,7 +203,7 @@ function viewPickem() {
     <label>Break-even per leg <select id="be">${[[0.5425, '54.3% — 5 or 6-pick flex'], [0.5774, '57.7% — 2-pick power (3x)'], [0.5848, '58.5% — 3-pick power (5x)'], [0.5623, '56.2% — 4-pick power (10x)'], [0.5238, '52.4% — a -110 sportsbook bet']].map(([v, l]) => `<option value="${v}" ${Math.abs(v - be) < 1e-4 ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <span class="small muted">Payout tables change — check your app and pick the closest.</span><span class="count">${rows.filter((x) => x.edge > 0).length} legs beat break-even</span>
   </div>
-  ${rows.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky">Player</th><th>Prop</th><th class="n">Book line</th><th class="n">O / U</th><th class="c">Their line</th><th class="c">Side</th><th class="n" data-tip="Sportsbook probability for that side with the margin removed">Fair</th><th class="n">vs break-even</th><th class="c" data-tip="How often he went OVER this line in his last 10">L10 over</th><th class="c" data-tip="How often he went OVER this line this season">Season over</th></tr></thead><tbody>
+  ${rows.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky">Player</th><th>Prop</th><th class="n">Book line</th><th class="n">O / U</th><th class="c">Their line</th><th class="c">Side</th><th class="n" data-tip="Sportsbook probability for that side with the margin removed">Fair</th><th class="n">vs break-even</th><th class="c">Last 10</th><th class="c" data-tip="How often he went OVER this line in his last 10">L10 over</th><th class="c" data-tip="How often he went OVER this line this season">Season over</th></tr></thead><tbody>
   ${rows.slice(0, 400).map(({ r, k, theirs, pOver, side, p, edge, exact }) => `<tr>
     <td class="sticky"><a href="${playerHref(r.player, r.marketKey, theirs ?? r.line)}"><div class="who"><b>${esc(r.player.n)}${injTag(r.injury)}${roleTag(r.player)}</b><span>${logo(r.player.t)}${esc(r.player.t)} ${r.opp ? `${r.isHome ? 'vs' : '@'} ${esc(r.opp)}` : ''} · ${esc(when(r.game?.date || r.lineRec.start))}</span></div></a></td>
     <td>${esc(r.market.label)}</td><td class="n"><b>${r.line}</b></td><td class="n price">${odds(r.mkt.o)} / ${odds(r.mkt.u)}</td>
@@ -202,7 +211,7 @@ function viewPickem() {
     <td class="c">${side ? `<span class="tag ${side === 'over' ? 'o' : 'u'}">${side.toUpperCase()}</span>` : '<span class="faint" data-tip="The sportsbook does not price this exact line">no price</span>'}</td>
     <td class="n">${p === null ? '–' : `${pct(p, 1)}${exact ? '' : '<span class="faint" data-tip="Estimated from the alternate ladder"> ≈</span>'}`}</td>
     <td class="n"><b class="${edge > 0 ? 'over' : edge === null ? 'faint' : 'under'}">${edge === null ? '–' : signed(edge)}</b></td>
-    <td class="c">${hrCell(D.summarize(D.relevantGames(S.h, r.player, r.marketKey).slice(0, 10), theirs ?? r.line))}</td><td class="c">${hrCell(D.summarize(D.relevantGames(S.h, r.player, r.marketKey), theirs ?? r.line))}</td></tr>`).join('')}
+    <td class="c">${spark(r.player, r.marketKey, theirs ?? r.line)}</td><td class="c">${hrCell(D.summarize(D.relevantGames(S.h, r.player, r.marketKey).slice(0, 10), theirs ?? r.line))}</td><td class="c">${hrCell(D.summarize(D.relevantGames(S.h, r.player, r.marketKey), theirs ?? r.line))}</td></tr>`).join('')}
   </tbody></table></div>` : `<div class="empty"><h3>No priced sportsbook lines right now</h3>${S.league === 'nfl' ? 'The free DraftKings feed publishes NFL lines without prices, so NFL legs cannot be priced here. Use the props board for hit rates, or add an Odds API key (see How it works).' : 'Priced lines appear when the sportsbook posts them for upcoming games.'}</div>`}`;
   $('#be').onchange = (e) => { S.breakEven = Number(e.target.value); store.set('breakEven', S.breakEven); viewPickem(); };
   app.querySelectorAll('input.theirs').forEach((el) => { el.onchange = () => { const v = el.value === '' ? null : Number(el.value); if (v === null || !Number.isFinite(v)) delete S.theirs[el.dataset.k]; else S.theirs[el.dataset.k] = { line: v, gid: el.dataset.gid }; store.set('theirs', S.theirs); viewPickem(); }; });
@@ -324,16 +333,18 @@ function viewPlayer(group, id, marketKey, lineArg) {
     ${rowNow?.bet ? `<div class="tile" data-tip="Quarter-Kelly on the conservative estimate. 1 unit = 1% of bankroll; your unit is set to $${S.unit} on the Calculators page."><label>Bet sizing</label><b class="${rowNow.bet.units ? 'over' : ''}">${rowNow.bet.units ? `${rowNow.bet.units}u ${rowNow.bet.side}` : 'Pass'}</b><small>${rowNow.bet.units ? `risk ${money(rowNow.bet.units * S.unit)} to win ${money(rowNow.bet.units * S.unit * rowNow.bet.winPerUnit)} · EV ${signed(rowNow.bet.ev)}` : esc(rowNow.bet.stop || 'edge too small')}</small></div>` : ''}
     ${dvp ? `<div class="tile"><label>${esc(opp)} allows</label><b>${dvp[0].toFixed(1)}</b><small>rank ${dvp[1]} of ${S.h.dvpTeams} to ${esc(bucket)}</small></div>` : ''}
   </div>
-  ${why ? `<div class="panel pad why"><h2>Why ${why.verdict === 'none' ? 'there is no clear lean' : `the ${why.verdict} is the lean`} <span class="tag ${why.verdict === 'over' ? 'o' : why.verdict === 'under' ? 'u' : 'ref'}">${why.pro} for the over · ${why.con} for the under</span></h2>
-    ${why.list.map((x) => `<div class="reason"><span class="dot ${x.dir > 0 ? 'up' : x.dir < 0 ? 'down' : ''}">${x.dir > 0 ? '▲' : x.dir < 0 ? '▼' : '•'}</span><div><b>${esc(x.label)}</b> <span class="small ${x.dir > 0 ? 'over' : x.dir < 0 ? 'under' : 'faint'}">${x.dir > 0 ? 'favors the over' : x.dir < 0 ? 'favors the under' : 'context'}</span><div class="muted">${esc(x.text)}</div></div></div>`).join('')}
-    <p class="small faint" style="margin:8px 0 0">Each reason is weighed separately; small samples are marked and count for less. Use the "What if" buttons above to see only the games that match a situation.</p></div>` : ''}
-  <div class="cols" style="margin-top:12px"><div class="panel pad">${chart(shown, line, sum.avg)}</div>
+  <div class="cols"><div class="panel pad" data-gp="${group}|${id}|${market.key}|${line}">${chart(shown, line, sum.avg)}</div>
   <div class="grid">
     <div class="panel pad"><h2>Over ${line} by sample</h2><table class="plain"><tbody>${windows.map(([l, g]) => { const s = D.summarize(g, line); return `<tr><td>${esc(l)}</td><td class="c">${hrCell(s)}</td><td class="n muted">avg ${f1(s.avg)}</td></tr>`; }).join('')}</tbody></table></div>
     ${lines.some((l) => !l.main) ? `<div class="panel pad"><h2>Alternate lines</h2><p class="small muted" style="margin-top:-6px">Break-even is what the price needs; compare it with how often he actually cleared it.</p><table class="plain"><thead><tr><th>Over</th><th class="n">Price</th><th class="n">Break-even</th><th class="c">L10</th><th class="c">Season</th></tr></thead><tbody>${lines.filter((l) => l.books[0].o !== null).map((l) => `<tr class="click" data-l="${l.line}"><td><b>${l.line}</b>${l.main ? ' <span class="tag b">MAIN</span>' : ''}</td><td class="n price">${odds(l.books[0].o)}</td><td class="n">${pct(americanToImplied(l.books[0].o))}</td><td class="c">${hrCell(D.summarize(all.slice(0, 10), l.line))}</td><td class="c">${hrCell(D.summarize(all, l.line))}</td></tr>`).join('')}</tbody></table></div>` : ''}
   </div></div>
-  <h2 style="margin-top:16px">Game log</h2>
-  <div class="table-wrap" style="max-height:420px"><table><thead><tr><th>Date</th><th>Opp</th><th class="n">${esc(market.label)}</th>${grp.stats.map((s) => `<th class="n">${esc(s)}</th>`).join('')}</tr></thead><tbody>${filt(all).map((x) => `<tr><td>${esc(day(x.game.d))}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td class="n"><b class="${x.v > line ? 'over' : x.v < line ? 'under' : 'muted'}">${f1(x.v)}</b></td>${x.stats.map((v) => `<td class="n">${f1(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  ${why ? `<div class="panel pad why" style="margin-top:12px"><h2>Why ${why.verdict === 'none' ? 'there is no clear lean' : `the ${why.verdict} is the lean`} <span class="tag ${why.verdict === 'over' ? 'o' : why.verdict === 'under' ? 'u' : 'ref'}">${why.pro} for the over · ${why.con} for the under</span></h2>
+    ${why.list.map((x) => `<div class="reason"><span class="dot ${x.dir > 0 ? 'up' : x.dir < 0 ? 'down' : ''}">${x.dir > 0 ? '▲' : x.dir < 0 ? '▼' : '•'}</span><div><b>${esc(x.label)}</b> <span class="small ${x.dir > 0 ? 'over' : x.dir < 0 ? 'under' : 'faint'}">${x.dir > 0 ? 'favors the over' : x.dir < 0 ? 'favors the under' : 'context'}</span><div class="muted">${esc(x.text)}</div></div></div>`).join('')}
+    <p class="small faint" style="margin:8px 0 0">Each reason is weighed separately; small samples are marked and count for less. Use the "What if" buttons above to see only the games that match a situation.</p></div>` : ''}
+  <h2 style="margin-top:16px">Every stat, last 10 games</h2>
+  <div class="minis">${markets.map((m) => { const ml = D.playerLines(S.live, p, m.key).find((l) => l.main)?.line ?? D.referenceLine(D.relevantGames(S.h, p, m.key)); const sm = D.summarize(D.relevantGames(S.h, p, m.key).slice(0, 10), ml); return `<div class="mini ${m.key === market.key ? 'on' : ''}" data-m="${m.key}"><div class="mini-h"><b>${esc(m.label)}</b><span class="muted small">line ${ml ?? '–'}</span></div>${spark(p, m.key, ml, 10, 190, 44)}<div class="small muted">avg ${f1(sm.avg)} · over ${sm.hits}/${sm.hits + sm.misses}</div></div>`; }).join('')}</div>
+  <h2 style="margin-top:16px">Game log <span class="muted small" style="font-weight:400">— hover a date or a bar for the full story of that game</span></h2>
+  <div class="table-wrap" style="max-height:420px"><table><thead><tr><th>Date</th><th>Opp</th><th class="n">${esc(market.label)}</th>${grp.stats.map((s) => `<th class="n">${esc(s)}</th>`).join('')}</tr></thead><tbody>${filt(all).map((x) => `<tr data-gp="${group}|${id}|${market.key}|${line}"><td class="hov" data-gx="${x.gi}">${esc(day(x.game.d))}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td class="n"><b class="${x.v > line ? 'over' : x.v < line ? 'under' : 'muted'}">${f1(x.v)}</b></td>${x.stats.map((v) => `<td class="n">${f1(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   ${S.league === 'nfl' ? '<p class="small muted">Only games where he recorded a stat are listed; a game with no targets or carries does not appear in the box score.</p>' : ''}`;
   const snap = (v) => Math.max(0, Math.round(v * 2) / 2);
   $('#dn').onclick = () => go(market.key, snap(line - (Number.isInteger(line) ? 0.5 : 1)));
@@ -357,7 +368,7 @@ function chart(gamesNewestFirst, line, avg) {
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Game by game results against a line of ${line}">
   ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(t) + 3}" text-anchor="end">${Math.round(t)}</text>`).join('')}
   ${g.map((x, i) => { const cx = L + step * i + step / 2, top = y(x.v), c = x.v > line ? 'var(--over)' : x.v < line ? 'var(--under)' : 'var(--push)';
-    return `<rect class="bar" x="${cx - bw / 2}" y="${Math.min(top, y(0) - 2)}" width="${bw}" height="${Math.max(2, y(0) - top)}" rx="3" fill="${c}" data-tip="${esc(`${day(x.game.d)} ${x.home ? 'vs' : '@'} ${x.opp}: ${f1(x.v)}`)}"/>${labels ? `<text class="val" x="${cx}" y="${Math.min(top, y(0) - 2) - 4}" text-anchor="middle">${f1(x.v)}</text><text x="${cx}" y="${H - B + 14}" text-anchor="middle">${x.home ? '' : '@'}${esc(x.opp)}</text><text x="${cx}" y="${H - B + 26}" text-anchor="middle">${esc(day(x.game.d))}</text>` : ''}`; }).join('')}
+    return `<rect class="bar" x="${cx - bw / 2}" y="${Math.min(top, y(0) - 2)}" width="${bw}" height="${Math.max(2, y(0) - top)}" rx="3" fill="${c}" data-gx="${x.gi}"/>${labels ? `<text class="val" x="${cx}" y="${Math.min(top, y(0) - 2) - 4}" text-anchor="middle">${f1(x.v)}</text><text x="${cx}" y="${H - B + 14}" text-anchor="middle">${x.home ? '' : '@'}${esc(x.opp)}</text><text class="hov" data-gx="${x.gi}" x="${cx}" y="${H - B + 26}" text-anchor="middle">${esc(day(x.game.d))}</text>` : ''}`; }).join('')}
   ${avg !== null ? `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(avg)}" y2="${y(avg)}"/>` : ''}
   <line class="ln" x1="${L}" x2="${W - R}" y1="${y(line)}" y2="${y(line)}"/><text class="lnlabel" x="${W - R + 5}" y="${y(line) + 4}">${line}</text>
   <text x="${L}" y="${H - 6}">oldest → most recent · dashed = line · dotted blue = average</text></svg>`;
@@ -424,9 +435,20 @@ search.onkeydown = (e) => { if (e.key === 'Enter' && results.firstChild) { locat
 search.onblur = () => setTimeout(() => { results.hidden = true; search.value = ''; }, 180);
 const tip = $('#tip');
 document.addEventListener('mousemove', (e) => {
-  const el = e.target.closest?.('[data-tip]');
+  const gEl = e.target.closest?.('[data-gi],[data-gx]');
+  const el = gEl || e.target.closest?.('[data-tip]');
   if (!el) { tip.hidden = true; return; }
-  tip.textContent = el.dataset.tip; tip.hidden = false;
+  if (gEl && S.h) {
+    const [group, pid, mk, ln] = (gEl.closest('[data-gp]')?.dataset.gp || '').split('|');
+    const p = S.h.players[group]?.get(pid);
+    const list = p ? D.relevantGames(S.h, p, mk) : [];
+    const x = gEl.dataset.gx !== undefined ? list.find((y) => String(y.gi) === gEl.dataset.gx) : list[Number(gEl.dataset.gi)];
+    if (!x) { tip.hidden = true; return; }
+    const c = D.gameContext(S.h, p, mk, x, ln === '' ? null : Number(ln));
+    tip.innerHTML = `<div class="gc-h"><b>${esc(new Date(c.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} ${c.home ? 'vs' : '@'} ${esc(c.opp)}</b><span>${esc(c.result)}</span></div><div class="gc-v"><b class="${c.outcome || ''}">${f1(c.value)}</b> ${esc(c.label)}${c.outcome ? ` <span class="tag ${c.outcome === 'over' ? 'o' : c.outcome === 'under' ? 'u' : 'ref'}">${c.outcome.toUpperCase()} ${c.line}</span>` : ''}</div><div class="gc-s">${c.statLine.map(esc).join(' · ')}</div>${c.notes.length ? `<ul class="gc-n">${c.notes.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}`;
+    tip.classList.add('wide');
+  } else { tip.textContent = el.dataset.tip; tip.classList.remove('wide'); }
+  tip.hidden = false;
   const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8), y = e.clientY + 18 + tip.offsetHeight > innerHeight ? e.clientY - tip.offsetHeight - 10 : e.clientY + 18;
   tip.style.left = `${x}px`; tip.style.top = `${y}px`;
 });

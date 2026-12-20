@@ -126,3 +126,14 @@ a.over { color: #fff; text-decoration: underline; text-decoration-color: var(--a
 .why h2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .reason { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
 .reason .dot { width: 18px; flex: none; text-align: center; color: var(--faint); } .reason .dot.up { color: var(--over); } .reason .dot.down { color: var(--under); }
+
+.spark { display: inline-block; vertical-align: middle; } .spark rect { cursor: default; } .spark rect:hover, .chart .bar:hover { opacity: .75; }
+.hov { cursor: help; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; } .chart text.hov { text-decoration: none; }
+.tip.wide { max-width: 360px; padding: 10px 12px; } .gc-h { display: flex; justify-content: space-between; gap: 14px; } .gc-h span { color: var(--muted); }
+.gc-v { margin: 5px 0; font-size: 13px; } .gc-v b { font-size: 18px; } .gc-s { color: var(--muted); line-height: 1.5; } .gc-n { margin: 7px 0 0; padding-left: 16px; } .gc-n li { margin: 2px 0; }
+.topplays { margin-bottom: 14px; } .tp-head { margin-bottom: 8px; } .tp-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+.tp { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; } .tp:hover { border-color: var(--accent); }
+.tp-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .tp-pick { margin: 2px 0 4px; } .tp-why { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.mini { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 11px; cursor: pointer; } .mini.on { border-color: var(--accent); } .mini:hover { background: var(--panel2); }
+.mini-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }

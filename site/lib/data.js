@@ -401,3 +401,63 @@ export function arbRows(h, live) {
   arbs.sort((a, b) => b.roi - a.roi); middles.sort((a, b) => b.ev - a.ev);
   return { arbs, middles: middles.slice(0, 200), books: [...books] };
 }
+
+// ---------------------------------------------------------------------------
+// Per-game context for hover cards.
+// ---------------------------------------------------------------------------
+function teamRegulars(h, group, team) {
+  const cache = (h._regulars ||= {});
+  const key = `${group}|${team}`;
+  if (cache[key]) return cache[key];
+  const idx = h.groups[group].idx, out = [];
+  for (const p of h.players[group].values()) {
+    const rows = p.g.filter((r) => (r[1] === 1 ? h.games[r[0]].h : h.games[r[0]].a) === team);
+    if (rows.length < 5) continue;
+    const avg = (k) => mean(rows.map((r) => r[3 + idx[k]]));
+    const load = h.league === 'nba' ? avg('min') : h.league === 'nfl' ? avg('passAtt') + avg('rushAtt') + avg('targets') : 0;
+    if (h.league === 'nba' ? load < 24 : h.league === 'nfl' ? load < 8 : true) continue;
+    out.push({ p, load, played: new Set(rows.map((r) => r[0])), first: rows[0][0], last: rows[rows.length - 1][0] });
+  }
+  return (cache[key] = out.sort((a, b) => b.load - a.load).slice(0, 6));
+}
+
+/** Everything worth knowing about one game in a player's log. */
+export function gameContext(h, player, marketKey, x, line) {
+  const g = x.game, mine = x.home ? g.hs : g.as, theirs = x.home ? g.as : g.hs, margin = mine - theirs;
+  const B = BLOWOUT[h.league];
+  const notes = [];
+  if (B && Math.abs(margin) >= B.margin) notes.push(`Blowout ${margin > 0 ? 'win' : 'loss'} (${Math.abs(margin)}-point margin) — late minutes and play-calling were not normal.`);
+  else if (B && Math.abs(margin) <= 3) notes.push('One-score game — starters played to the end.');
+  if (h.league !== 'mlb') {
+    const missing = teamRegulars(h, player.group, x.team).filter((t) => t.p.id !== player.id && !t.played.has(x.gi) && t.first < x.gi && t.last >= x.gi - 0).map((t) => t.p.n);
+    if (missing.length) notes.push(`Teammates out: ${missing.join(', ')}.`);
+  }
+  if (h.league === 'nba') {
+    const idx = h.groups.all.idx, min = x.stats[idx.min], avg = mean(player.g.map((r) => r[3 + idx.min]));
+    if (avg && Math.abs(min - avg) >= 5) notes.push(`Played ${min} minutes, ${min > avg ? 'well above' : 'well below'} his ${avg.toFixed(1)} average.`);
+    if (!x.started && player.g.filter((r) => r[2] === 1).length > player.g.length / 2) notes.push('Came off the bench (he usually starts).');
+    if (x.started && player.g.filter((r) => r[2] === 1).length < player.g.length / 2) notes.push('Started (he usually comes off the bench).');
+    // Second night of a back-to-back?
+    for (let i = x.gi - 1; i >= 0; i--) { const pg = h.games[i]; if (pg.h === x.team || pg.a === x.team) { if (Date.parse(g.d) - Date.parse(pg.d) < 30 * 3600000) notes.push('Second night of a back-to-back.'); break; } }
+    if (x.stats[idx.pf] >= 5) notes.push(`Foul trouble (${x.stats[idx.pf]} fouls).`);
+  }
+  if (h.league === 'mlb' && player.group === 'bat') { const s = x.stats[h.groups.bat.idx.slot]; if (s) notes.push(`Batted ${s}${['', 'st', 'nd', 'rd'][s] || 'th'} in the order${x.started ? '' : ' (entered as a substitute)'}.`); }
+  if (h.league === 'mlb' && player.group === 'pit' && !x.started) notes.push('Relief appearance.');
+  if (g.t === 3) notes.push('Postseason game.');
+  const s = (k) => x.stats[h.groups[player.group].idx[k]];
+  let statLine;
+  if (h.league === 'nba') statLine = [`${s('min')} MIN`, `${s('pts')} PTS`, `${s('reb')} REB`, `${s('ast')} AST`, `${s('fg3m')}-${s('fg3a')} 3PT`, `${s('fgm')}-${s('fga')} FG`, `${s('ftm')}-${s('fta')} FT`, `${s('stl')} STL`, `${s('blk')} BLK`, `${s('tov')} TO`];
+  else if (h.league === 'nfl') statLine = [s('passAtt') ? `${s('passCmp')}/${s('passAtt')}, ${s('passYds')} pass yds, ${s('passTD')} TD, ${s('passInt')} INT` : null, s('rushAtt') ? `${s('rushAtt')} rush, ${s('rushYds')} yds, ${s('rushTD')} TD` : null, s('targets') || s('rec') ? `${s('rec')} rec on ${s('targets')} targets, ${s('recYds')} yds, ${s('recTD')} TD` : null, s('tackles') ? `${s('tackles')} tackles, ${s('sacks')} sacks` : null, s('fga') ? `${s('fgm')}/${s('fga')} FG, ${s('kickPts')} pts` : null].filter(Boolean);
+  else if (player.group === 'bat') statLine = [`${s('h')}-for-${s('ab')}`, `${s('r')} R`, `${s('rbi')} RBI`, `${s('hr')} HR`, `${s('tb')} TB`, `${s('bb')} BB`, `${s('k')} K`, `${s('sb')} SB`];
+  else statLine = [`${Math.floor(s('outs') / 3)}.${s('outs') % 3} IP`, `${s('k')} K`, `${s('h')} H`, `${s('er')} ER`, `${s('bb')} BB`, `${s('pitches')} pitches`];
+  return { date: g.d, opp: x.opp, home: x.home, result: `${margin > 0 ? 'W' : margin < 0 ? 'L' : 'T'} ${mine}-${theirs}`, value: x.v, line, outcome: line === null || line === undefined ? null : x.v > line ? 'over' : x.v < line ? 'under' : 'push', label: h.marketByKey[marketKey].label, statLine, notes };
+}
+
+/** The strongest plays for the strip at the top of a board. */
+export function topPlays(rows, n = 6) {
+  const staked = rows.filter((r) => r.bet?.units > 0).sort((a, b) => b.bet.units - a.bet.units || b.bet.ev - a.bet.ev);
+  const pool = staked.length ? staked : rows.filter((r) => r.why.verdict !== 'none' && !r.reference).sort((a, b) => Math.abs(b.why.score) - Math.abs(a.why.score));
+  const seen = new Set(), out = [];
+  for (const r of pool) { if (seen.has(r.player.id)) continue; seen.add(r.player.id); out.push(r); if (out.length === n) break; }
+  return { rows: out, staked: staked.length > 0 };
+}
