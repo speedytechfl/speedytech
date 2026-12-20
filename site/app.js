@@ -112,7 +112,7 @@ function viewBoard() {
   const mk = b.source === 'book' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets;
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} props board</h1>
-  <p class="sub">Every hit rate is how often the player went <b>over</b> the line. Green = overs hitting, red = unders hitting. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : 'These are <b>reference lines</b> (last-10 average), not sportsbook lines — open a player to set the real line.'}</p>
+  <p class="sub">Every hit rate is how often the player went <b>over</b> the line. White = overs hitting, red = unders hitting. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : 'These are <b>reference lines</b> (last-10 average), not sportsbook lines — open a player to set the real line.'}</p>
   <div class="controls">
     <div class="seg" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}">Sportsbook lines</button><button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}">All players</button></div>
     <select id="mkt">${b.source === 'book' ? '<option value="all">All markets</option>' : ''}${mk.map((m) => `<option value="${m.key}" ${b.market === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
@@ -124,7 +124,7 @@ function viewBoard() {
   ${rows.length ? `<div class="table-wrap"><table><thead><tr>
     ${th('player', 'Player', 'sticky')}<th>Prop</th>${th('line', 'Line')}${priced ? `<th class="n" data-tip="Sportsbook price for over / under">O / U</th>${th('implied', 'Mkt', 'n', "The sportsbook's own probability of the over with its margin removed")}` : ''}
     ${th('l5', 'L5', 'c')}${th('l10', 'L10', 'c')}${th('l20', 'L20', 'c')}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c', 'Games against this opponent this season')}${th('split', 'H/A', 'c', 'Only home games if he is home next, only away games if away')}
-    ${th('avg', 'L10 avg', 'n', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c')}${th('dvp', 'Opp', 'c', 'How much the opponent allows to this position in this stat. Green = generous, red = stingy.')}
+    ${th('avg', 'L10 avg', 'n', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c')}${th('dvp', 'Opp', 'c', 'How much the opponent allows to this position in this stat. White = generous, red = stingy.')}
     ${th('edge', 'Edge', 'n', priced ? 'Season hit rate shrunk toward the market probability, minus the market probability. Positive leans over.' : 'Season hit rate shrunk toward 50%, minus 50%. No price is published, so this is a lean, not an expected value.')}
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="small muted" style="text-align:center"><a href="#" id="more" class="over">Show all ${rows.length}</a></p>` : ''}`
     : `<div class="empty"><h3>Nothing to show</h3>${b.source === 'book' ? 'No sportsbook lines are posted for upcoming games right now. Switch to “All players”.' : 'No players match.'}</div>`}`;
@@ -227,7 +227,7 @@ function viewDefense(bucketArg) {
   const sortKey = viewDefense.sort || 'team';
   const playing = new Set(S.live.slate.filter((g) => g.state === 'pre').flatMap((g) => [g.home, g.away]));
   teams.sort((a, b) => (sortKey === 'team' ? a.localeCompare(b) : (S.h.dvp[b].b[bucket][sortKey]?.[0] ?? -1) - (S.h.dvp[a].b[bucket][sortKey]?.[0] ?? -1)));
-  app.innerHTML = `${stateBanner()}<h1>Defense vs position</h1><p class="sub">Per-game totals each team has allowed to <b>${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}</b> this season, with league rank (1 = allows the least). Green cells are the softest matchups, red the toughest. Click a column to sort. ● = plays in an upcoming game.</p>
+  app.innerHTML = `${stateBanner()}<h1>Defense vs position</h1><p class="sub">Per-game totals each team has allowed to <b>${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}</b> this season, with league rank (1 = allows the least). White cells are the softest matchups, red the toughest. Click a column to sort. ● = plays in an upcoming game.</p>
   <div class="controls"><div class="seg" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${esc(cfg.dvp.bucketLabels[k])}</button>`).join('')}</div></div>
   <div class="table-wrap"><table><thead><tr><th class="sticky sort" data-s="team">Team</th><th class="n">GP</th>${markets.map((m) => `<th class="n sort ${sortKey === m.key ? 'sorted' : ''}" data-s="${m.key}">${esc(m.label)}</th>`).join('')}</tr></thead><tbody>
   ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b>${playing.has(t) ? ' <span class="over">●</span>' : ''}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
