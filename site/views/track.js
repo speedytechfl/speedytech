@@ -51,7 +51,7 @@ function entriesBlock(entries, league, note, esc, playerHref) {
   const payout = (e) => (e.status === 'graded' ? `<div class="small">Flex: <b class="${e.flexMultiplier > 0 ? 'over' : 'under'}">${e.flexMultiplier}x</b> · Power: <b class="${e.powerMultiplier > 0 ? 'over' : 'under'}">${e.powerMultiplier}x</b> <span class="muted">(assumed tables)</span></div>` : '');
   return `<section class="tr-section">
     <h3>Pick'em entries</h3>
-    <p class="muted small">Imaginary 6-pick entries saved before kickoff. Each leg is marked when its game is final. ${esc(note || '')}</p>
+    <p class="muted small">6-pick entries saved before kickoff. <span class="detail">${esc(note || '')}</span></p>
     <div class="tr-entries">${entries.map((e) => `<div class="panel tr-entry">
       <div class="tr-entry-head"><b>Entry ${esc(e.name)}</b> <span class="muted small">${esc(e.slate || LEAGUE_NAMES[e.league] || '')}</span> ${statusTag(e)}</div>
       ${e.theme ? `<div class="muted small tr-theme">${esc(e.theme)}</div>` : ''}
@@ -86,8 +86,8 @@ export function renderTrack(el, { track, league, esc, playerHref } = {}) {
   esc ||= (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const name = LEAGUE_NAMES[league] || (league || '').toUpperCase();
   const intro = `<div class="tr-intro panel"><b>Track record</b>
-    <p class="small">Every pick this board suggests is written down <b>before</b> the game, at the line shown then, and graded automatically once the game is final. Nothing is edited afterwards, so this is an honest scoreboard.</p>
-    <p class="small muted">It starts empty and fills in as games finish. <b>Staked</b> picks had a price and a suggested stake (1 unit = 1% of bankroll). <b>Leans</b> had no price posted (most NFL props), so they count for wins and losses but not units.</p></div>`;
+    <p class="small">Every pick is saved <b>before</b> the game and graded after. Nothing is edited later.</p>
+    <p class="small muted detail">It starts empty and fills in as games finish. <b>Staked</b> picks had a price and a suggested stake (1 unit = 1% of bankroll). <b>Leans</b> had no price posted (most NFL props), so they count for wins and losses but not units.</p></div>`;
   if (!track || !Array.isArray(track.plays)) {
     el.innerHTML = `${intro}<div class="empty"><h3>No track record yet</h3>The track record file has not been created yet. It appears after the next data update.</div>`;
     return;

@@ -21,26 +21,26 @@ export function scoreGame(league, g, inj = [], b2b = []) {
   const add = (pts, text) => out.push({ pts, text });
   if (o && o.spread !== null && o.spread !== undefined && c.blowout) {
     const fav = o.spread < 0 ? g.home : g.away, by = Math.abs(o.spread);
-    if (by >= c.blowout) add(-2, `${fav} favored by ${by}: blowout risk. Starters can sit late on both sides, which hurts overs.`);
-    else if (by <= c.close) add(1, `Close game expected (${by === 0 ? 'pick’em' : `${fav} by ${by}`}): starters should play their full minutes.`);
-    else add(0, `${fav} favored by ${by}: a normal game script is expected.`);
+    if (by >= c.blowout) add(-2, `${fav} favored by ${by}: blowout risk. Starters may sit late.`);
+    else if (by <= c.close) add(1, `Close game expected (${by === 0 ? 'pick’em' : `${fav} by ${by}`}): starters play full minutes.`);
+    else add(0, `${fav} favored by ${by}: normal game expected.`);
   }
   if (o && o.total !== null && o.total !== undefined) {
-    if (o.total >= c.highTotal) add(1, `High total (${o.total}): more scoring and more plays to go around. Good for overs.`);
-    else if (o.total <= c.lowTotal) add(0, `Low total (${o.total}): a slow, low-scoring game is expected. Lean unders; overs need a reason.`);
+    if (o.total >= c.highTotal) add(1, `High total (${o.total}): good for overs.`);
+    else if (o.total <= c.lowTotal) add(0, `Low total (${o.total}): lean unders.`);
   }
-  if (g.indoor === true) add(0.5, 'Indoors: weather is not a factor.');
+  if (g.indoor === true) add(0.5, 'Indoors: no weather worries.');
   else if (g.weather && league !== 'nba') {
     const w = g.weather, cold = w.temp !== null && w.temp !== undefined && w.temp <= 25;
     const label = `${w.text || 'Weather'}${w.temp !== null && w.temp !== undefined ? `, ${w.temp}°F` : ''}`;
-    if (BAD_WEATHER.test(w.text || '') || cold) add(-2, `${label}: bad weather hurts passing${league === 'nfl' ? ' and kicking' : ''}. Lean unders on passing stats.`);
+    if (BAD_WEATHER.test(w.text || '') || cold) add(-2, `${label}: bad weather hurts passing${league === 'nfl' ? ' and kicking' : ''}. Lean unders on passing.`);
     else add(0.5, `${label}: weather should not matter.`);
   }
   const shaky = inj.filter((i) => UNSETTLED.test(i.status));
-  if (shaky.length) add(-Math.min(2, shaky.length), `Unsettled: ${shaky.slice(0, 4).map((i) => `${i.name} (${i.team}, ${i.status.toLowerCase()})`).join(', ')}. Wait for confirmation — lines move when they are ruled in or out.`);
+  if (shaky.length) add(-Math.min(2, shaky.length), `Unsettled: ${shaky.slice(0, 4).map((i) => `${i.name} (${i.team}, ${i.status.toLowerCase()})`).join(', ')}. Wait for news.`);
   const sitting = inj.filter((i) => OUT.test(i.status));
-  if (sitting.length) add(0, `Confirmed out: ${sitting.slice(0, 4).map((i) => `${i.name} (${i.team})`).join(', ')}. Their teammates pick up the usage — check the teammates' pages.`);
-  if (!shaky.length && inj.length === sitting.length && o) add(0.5, 'No popular player is listed as questionable: lineups look settled.');
+  if (sitting.length) add(0, `Confirmed out: ${sitting.slice(0, 4).map((i) => `${i.name} (${i.team})`).join(', ')}. Teammates get more.`);
+  if (!shaky.length && inj.length === sitting.length && o) add(0.5, 'Lineups look settled.');
   if (o?.open) {
     const ds = o.spread !== null && o.open.spread !== null && o.open.spread !== undefined ? Math.abs(o.spread - o.open.spread) : 0;
     const dt = o.total !== null && o.open.total !== null && o.open.total !== undefined ? Math.abs(o.total - o.open.total) : 0;
@@ -48,10 +48,10 @@ export function scoreGame(league, g, inj = [], b2b = []) {
       const bits = [];
       if (c.spreadMove && ds >= c.spreadMove) bits.push(`spread ${o.open.spread} → ${o.spread}`);
       if (c.totalMove && dt >= c.totalMove) bits.push(`total ${o.open.total} → ${o.total}`);
-      add(-1, `Big line move (${bits.join(', ')}): news is still being priced in. Find out why before betting.`);
+      add(-1, `Big line move (${bits.join(', ')}): find out why first.`);
     }
   }
-  for (const t of b2b) add(-1, `${t} played yesterday (second night of a back-to-back): tired legs and a higher chance stars rest.`);
+  for (const t of b2b) add(-1, `${t} played yesterday (second night of a back-to-back): stars may rest.`);
   if (!o) add(0, 'No odds posted yet.');
   const score = out.reduce((s, r) => s + r.pts, 0);
   const worst = Math.min(0, ...out.map((r) => r.pts));
