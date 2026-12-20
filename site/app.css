@@ -284,7 +284,7 @@ dl.terms { display: grid; grid-template-columns: max-content 1fr; gap: var(--s2)
 
 /* ---------- entry tray ---------- */
 body.has-tray .foot-in { padding-bottom: 88px; }
-.tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; background: #101010; border-top: 1px solid #3a3a3a; box-shadow: 0 -10px 30px rgba(0,0,0,.6); max-height: 70vh; display: flex; flex-direction: column; }
+.tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; background: #101010; border-top: 1px solid #3a3a3a; box-shadow: 0 -10px 30px rgba(0,0,0,.6); max-height: 70vh; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
 .tray-bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s5); cursor: pointer; width: 100%; max-width: 1528px; margin: 0 auto; }
 .tray-bar > b { font: 600 var(--fs-lg)/1 var(--display); letter-spacing: .03em; white-space: nowrap; }
 .tray-bar > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -393,3 +393,8 @@ body:not(.simple) .simple-only { display: none !important; }
 @keyframes chart-swap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .chartbox.swap { animation: chart-swap .32s ease-out; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+
+/* iPhone home-screen app: keep the bottom bar clear of the rounded corners and the home indicator. */
+@media (display-mode: standalone) { .tray { padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px); } }
+body.has-tray .foot-in { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+.top { padding-top: env(safe-area-inset-top, 0px); }
