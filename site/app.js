@@ -600,18 +600,31 @@ function viewGames() {
 function viewDefense(bucketArg) {
   const cfg = S.h.cfg, bucket = (typeof bucketArg === 'string' && bucketArg) || viewDefense.bucket?.[S.league] || cfg.dvp.buckets[0];
   (viewDefense.bucket ||= {})[S.league] = bucket;
-  const teams = Object.keys(S.h.dvp).filter((t) => S.h.dvp[t].b[bucket]);
+  let teams = Object.keys(S.h.dvp).filter((t) => S.h.dvp[t].b[bucket]);
+  const allTeams = teams;
   const group = S.league === 'mlb' ? (bucket === 'BAT' ? 'bat' : 'pit') : 'all';
   const markets = cfg.markets.filter((m) => m.group === group && m.key !== 'min').filter((m) => { const a = mean(teams.map((t) => S.h.dvp[t].b[bucket][m.key]?.[0]).filter((v) => v !== undefined)); return a !== null && a >= m.min * 0.5; });
   const sortKey = viewDefense.sort || 'team';
-  const next = new Map(S.live.slate.filter((g) => g.state === 'pre').sort((a, b) => b.date.localeCompare(a.date)).flatMap((g) => [[g.home, `vs ${g.away}`], [g.away, `@ ${g.home}`]]));
+  // Each team's next game, so the list can be narrowed to one game or one kickoff window.
+  const upcoming = S.live.slate.filter((g) => g.state === 'pre').sort((a, b) => a.date.localeCompare(b.date));
+  const nextGame = new Map(); for (const g of [...upcoming].reverse()) { nextGame.set(g.home, g); nextGame.set(g.away, g); }
+  const next = new Map([...nextGame].map(([t, g]) => [t, g.home === t ? `vs ${g.away}` : `@ ${g.home}`]));
+  if (viewDefense.game && !upcoming.some((g) => g.id === viewDefense.game)) viewDefense.game = null;
+  const gameId = viewDefense.game || 'all', slotOn = slotNow() !== 'all';
+  if (gameId !== 'all') teams = teams.filter((t) => nextGame.get(t)?.id === gameId);
+  else if (slotOn) teams = teams.filter((t) => inSlot(nextGame.get(t)));
+  const games = upcoming.filter((g) => inSlot(g));
   const blabel = (k) => T(cfg.dvp.bucketLabels[k]).replace(/^Opposing /, 'vs ');
   teams.sort((a, b) => (sortKey === 'team' ? a.localeCompare(b) : (S.h.dvp[b].b[bucket][sortKey]?.[0] ?? -1) - (S.h.dvp[a].b[bucket][sortKey]?.[0] ?? -1)));
   app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} Defense vs Position</h1><p class="sub">What each defense gives up per game to ${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}. <b class="over">Green</b> is a generous matchup, <b class="under">red</b> a tough one. Rank 1 allows the least.</p>
-  <div class="controls"><div class="seg fill" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${esc(blabel(k))}</button>`).join('')}</div></div>
+  ${slotBar()}
+  <div class="controls"><div class="seg fill" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${esc(blabel(k))}</button>`).join('')}</div>
+    ${upcoming.length ? `<select id="dvg" aria-label="Game"><option value="all">All Games</option>${games.map((g) => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.away)} @ ${esc(g.home)} · ${esc(when(g.date))}</option>`).join('')}</select>` : ''}
+    ${gameId !== 'all' || slotOn ? `<span class="count">${plural(teams.length, 'team')} playing ${gameId !== 'all' ? 'in this game' : 'in this window'}. Ranks are still out of all ${allTeams.length}.</span>` : ''}</div>
   ${teams.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky sort ${sortKey === 'team' ? 'sorted asc' : ''}" data-s="team">Team</th><th data-tip="Next opponent on the schedule">Next</th><th class="n">Games</th>${markets.map((m) => `<th class="n sort ${sortKey === m.key ? 'sorted' : ''}" data-s="${m.key}">${mlabel(m)}</th>`).join('')}</tr></thead><tbody>
-  ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b></td><td class="muted small">${esc(next.get(t) || '–')}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : empty('No Games Played Yet', 'This fills in once the season has a few games.')}`;
+  ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b></td><td class="muted small">${esc(next.get(t) || '–')}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : allTeams.length ? empty('No Teams In This Window', 'No team has its next game in the window or game you picked. Choose All to see every defense.') : empty('No Games Played Yet', 'This fills in once the season has a few games.')}`;
   $('#bk').onclick = (e) => { if (e.target.dataset.v) { viewDefense.sort = 'team'; viewDefense(e.target.dataset.v); } };
+  if ($('#dvg')) $('#dvg').onchange = (e) => { viewDefense.game = e.target.value === 'all' ? null : e.target.value; viewDefense(bucket); };
   app.querySelectorAll('th.sort').forEach((el) => { el.onclick = () => { viewDefense.sort = el.dataset.s; viewDefense(bucket); }; });
 }
 
