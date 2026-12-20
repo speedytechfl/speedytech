@@ -47,12 +47,12 @@ const day = (iso) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
 };
 
-export function renderTrack(el, { track, league, esc, playerHref, showStakes = false, title, T = (s) => s } = {}) {
+export function renderTrack(el, { track, league, esc, playerHref, faceFor = null, showStakes = false, title, T = (s) => s } = {}) {
   esc ||= (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ENOUGH = track?.enough || ENOUGH_DEFAULT, BE = breakEven(PLAYS[0]);
   const name = LEAGUE_NAMES[league] || (league || '').toUpperCase();
   const KIND = { staked: showStakes ? 'Staked' : 'Price Backed', top: 'Strongest Cases', lean: 'Other Leans' };
-  const ctx = { league, esc, playerHref, showStakes, T, KIND };
+  const ctx = { league, esc, playerHref, faceFor, showStakes, T, KIND };
 
   // Green: above break-even on enough picks. Red: under 50% on enough picks. Otherwise neutral.
   const cls = (s) => (!s || !s.enough || s.accuracy === null ? '' : s.accuracy >= BE ? 'over' : s.accuracy < 0.5 ? 'under' : '');
@@ -122,10 +122,10 @@ const kindTag = (p, { showStakes, KIND }) => (p.kind === 'staked' ? (showStakes 
 /** A grading note (why a result stands, a stat correction, a did-not-play) is shown for any result. */
 const noteLine = (p, esc) => (p.note ? `<div class="small muted tr-note">${esc(p.note)}</div>` : '');
 
-function who(p, { league, esc, playerHref }) {
+function who(p, { league, esc, playerHref, faceFor }) {
   const name = `<b>${esc(p.player)}</b>`;
   const linked = p.league === league && playerHref && p.group ? `<a href="${playerHref({ id: p.playerId, group: p.group }, p.marketKey, p.line)}">${name}</a>` : name;
-  return `<div class="tr-who">${linked}<span class="muted small">${esc(p.team || '')}${p.opp ? ` ${p.home == null || p.home === p.team ? 'vs' : '@'} ${esc(p.opp)}` : ''}</span></div>`;
+  return `<div class="tr-who">${faceFor && p.playerId ? faceFor(p.league || league, p.playerId) : ''}${linked}<span class="muted small">${esc(p.team || '')}${p.opp ? ` ${p.home == null || p.home === p.team ? 'vs' : '@'} ${esc(p.opp)}` : ''}</span></div>`;
 }
 
 function entriesBlock(entries, note, ctx) {

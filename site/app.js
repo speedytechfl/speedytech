@@ -82,6 +82,14 @@ function freshness() {
 
 // ---------- small render helpers ----------
 const shotUrl = (p) => (S.league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${p.id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${S.league}/players/full/${p.id}.png`);
+/** A small round player photo. Tries a light thumbnail first, then the full photo, then goes away. */
+const faceFor = (league, id) => {
+  if (!id || !league) return '';
+  const full = league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${league}/players/full/${id}.png`;
+  const thumb = league === 'mlb' ? full.replace('w_180', 'w_96') : `https://a.espncdn.com/combiner/i?img=/i/headshots/${league}/players/full/${id}.png&w=96&h=70`;
+  return `<img class="face" src="${esc(thumb)}" data-full="${esc(full)}" alt="" loading="lazy" decoding="async" onerror="if(this.dataset.full){this.src=this.dataset.full;delete this.dataset.full}else{this.remove()}">`;
+};
+const face = (p) => faceFor(S.league, p?.id);
 const logo = (t) => (S.h.teams[t]?.logo ? `<img class="logo" src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" onerror="this.remove()">` : '');
 const mlabel = (m) => esc(T(m.label));
 /** Over rate for a sample. Samples under three games are shown plainly, without colour, and sort last. */
@@ -321,7 +329,7 @@ const boardCard = (priced) => (r, i) => {
   const p = r.player, a = addState(r), bk = r.lineRec?.books[0];
   const cell = (label, st) => `<div><label>${label}</label>${hrCell(st)}</div>`;
   return `<div class="pcard ${r.lean === 'over' ? 'o' : r.lean === 'under' ? 'u' : ''}" data-href="${rowHref(r)}">
-  <div class="pc-top"><div class="who"><b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${lowTag(r)}</b><span>${whoLine(r, false)}</span></div><button class="add ${a.on ? 'on' : ''}" data-add="${i}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></div>
+  <div class="pc-top"><div class="who">${face(p)}<b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${lowTag(r)}</b><span>${whoLine(r, false)}</span></div><button class="add ${a.on ? 'on' : ''}" data-add="${i}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></div>
   <div class="pc-pick">${leanTag(r)} <b>${r.line}</b> ${mlabel(r.market)}${r.reference ? ' <span class="tag ref">Ref</span>' : ''}${r.app ? ` <span class="small muted">${r.bookLine === null ? '' : r.bookLine === r.line ? 'Same as book' : `Book ${r.bookLine}`}</span>` : ''}${priced && bk && bk.o !== null ? ` <span class="price small">${odds(bk.o)} / ${odds(bk.u)}</span>` : ''}</div>
   ${spark(p, r.marketKey, r.line, 10, 300, 34)}
   <div class="pc-rates">${cell('L5', r.l5)}${cell('L10', r.l10)}${cell('Season', r.season)}${cell(r.isHome === null ? 'vs Opp' : r.isHome ? 'Home' : 'Away', r.isHome === null ? r.vsOpp : r.split)}</div>
@@ -352,7 +360,7 @@ const boardRow = (priced, showL20, win, sparkN) => (r, i) => {
   const a = addState(r), diff = r.l10.avg - r.line;
   const tips = r.why.list.filter((x) => x.dir && x.weight > 0).slice(0, 3).map((x) => `${x.dir > 0 ? 'Over' : 'Under'}: ${x.label}. ${first(plain(x.text))}`).join(' ');
   return `<tr class="click" data-href="${rowHref(r)}">
-  <td class="sticky"><div class="who"><b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${roleTag(p)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${p.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}</b><span>${whoLine(r)}</span></div></td>
+  <td class="sticky"><div class="who">${face(p)}<b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${roleTag(p)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${p.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}</b><span>${whoLine(r)}</span></div></td>
   <td class="c"><button class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></td>
   <td class="c">${r.star ? `<span class="${r.star <= 25 ? 'star' : 'faint'}">${r.star}</span>` : '<span class="faint">–</span>'}</td>
   <td>${mlabel(r.market)} ${leanTag(r)}</td>
@@ -519,7 +527,7 @@ function viewPickem() {
   ${old ? `<div class="banner"><b>Old lines, confirm in the app.</b> ${esc(app0)} lines were last pulled ${ago(api?.updatedAt)}${api?.updatedAt ? ` (${esc(clock(api.updatedAt))})` : ''}. ${api?.note ? esc(sentence(api.note)) : ''}</div>` : !manual ? `<p class="note above">${esc(app0)} lines pulled ${ago(api?.updatedAt)}${api?.updatedAt ? ` (${esc(clock(api.updatedAt))})` : ''}. Lines move during the day, so confirm in the app before you enter. ${api?.note ? esc(sentence(api.note)) : ''}</p>` : ''}
   ${rows.length && PHONE.matches ? `<div class="pcards">${rows.slice(0, 150).map(pickCard(app0, manual, appName, old, be)).join('')}</div>${payNote}${sourceLine(manual ? ['stats', 'book'] : ['stats', 'book', 'apps'])}` : rows.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky">Player</th><th>Stat</th><th class="c" data-tip="The line the app shows. Filled in when the app's lines are loaded. Type over it if your app shows something else.">${manual ? 'Your Line' : 'App Line'}</th><th class="n" data-tip="The sportsbook's main line for the same game">Book Line</th><th data-tip="How the app's line compares with the sportsbook's. A fact about the two numbers, not a pick.">Gap</th><th class="c" data-tip="From his record and the reasons at the app's line. Where the sportsbook prices this exact line, its fair chance can make a pick too.">Pick</th>${priced ? `<th class="n" data-tip="The sportsbook's chance for that side with its margin removed. Shown only when the sportsbook prices this exact line.">Fair Chance</th><th class="n" data-tip="Fair chance minus the ${pct(be, 1)} each pick needs in a ${esc(play.label)}">vs Break-Even</th>` : ''}<th class="c" data-tip="Wins, losses and ties at this line this season, for the picked side (the over when there is no pick)">Season W-L-T</th><th class="c">Last 10</th><th class="c detail" data-tip="How often he went over this line in his last 10">L10 Over</th>${apps.length > 1 && !manual ? '<th class="detail">Other Apps</th>' : ''}</tr></thead><tbody>
   ${rows.slice(0, 400).map(({ r, k, gid, typed, appLine, theirs, book, side, from, p, edge, season, others }) => { const gf = gapFacts(theirs, book, appName), line = theirs ?? book; return `<tr>
-    <td class="sticky"><a href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}"><div class="who"><b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}</b><span>${whoLine(r)}</span></div></a></td>
+    <td class="sticky"><a href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}"><div class="who">${face(r.player)}<b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}</b><span>${whoLine(r)}</span></div></a></td>
     <td>${mlabel(r.market)}</td>
     <td class="c"><input type="number" step="0.5" inputmode="decimal" class="theirs ${typed !== null ? 'typed' : ''}" data-k="${esc(k)}" data-gid="${esc(gid)}" value="${theirs ?? ''}" placeholder="${appLine ?? 'Line'}" aria-label="${esc(appName)} line for ${esc(r.player.n)}">${old && typed === null ? '<div><span class="tag w" data-tip="This line is from an old pull. Confirm it in the app.">Old Line</span></div>' : ''}</td>
     <td class="n">${book === null ? '<span class="faint" data-tip="The sportsbook has not posted this prop">–</span>' : `<b>${book}</b>`}</td>
@@ -541,7 +549,7 @@ function viewPickem() {
 const pickCard = (app0, manual, appName, old, be) => ({ r, k, gid, typed, appLine, theirs, book, side, p, edge, season }) => {
   const gf = gapFacts(theirs, book, appName), line = theirs ?? book;
   return `<div class="pcard pk ${side ? side[0] : ''}">
-  <div class="pc-top"><a class="who" href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}"><b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}</b><span>${whoLine(r, false)}</span></a>${side ? `<span class="tag ${side[0]}">${side}</span>` : '<span class="tag ref">No Pick</span>'}</div>
+  <div class="pc-top"><a class="who" href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}">${face(r.player)}<b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}</b><span>${whoLine(r, false)}</span></a>${side ? `<span class="tag ${side[0]}">${side}</span>` : '<span class="tag ref">No Pick</span>'}</div>
   <div class="pk-lines"><label>${manual ? 'Your Line' : `${esc(appShort(app0))} Line`}<input type="number" step="0.5" inputmode="decimal" class="theirs ${typed !== null ? 'typed' : ''}" data-k="${esc(k)}" data-gid="${esc(gid)}" value="${theirs ?? ''}" placeholder="${appLine ?? 'Line'}" aria-label="${esc(appName)} line for ${esc(r.player.n)}"></label><div><b>${mlabel(r.market)}</b><div class="small muted">Book ${book ?? 'not posted'}${old && typed === null ? ' · <span class="warn">Old line, confirm in the app</span>' : ''}</div></div></div>
   ${theirs !== null && book !== null ? `<div class="small gapcell">${gf.head}${gf.notes.map((n) => `<div class="move">${esc(n)}</div>`).join('')}</div>` : ''}
   ${spark(r.player, r.marketKey, line, 10, 300, 34, typed === null && !manual ? appStyle(app0)[0] : '')}
@@ -597,7 +605,7 @@ async function viewTrack() {
   let track = null;
   try { const res = await fetch(`data/track.json?t=${Date.now()}`, { cache: 'no-store' }); if (res.ok) track = await res.json(); } catch { /* shown as empty */ }
   if (S.view !== 'track') return;
-  renderTrack(app, { track, league: S.league, esc, playerHref, showStakes: SHOW_STAKES, title: `${LEAGUES[S.league].name} Track Record`, T });
+  renderTrack(app, { track, league: S.league, esc, playerHref, faceFor, showStakes: SHOW_STAKES, title: `${LEAGUES[S.league].name} Track Record`, T });
 }
 
 // ---------- injuries ----------
@@ -622,7 +630,7 @@ function viewInjuries() {
   const one = (i) => {
     const part = (String(i.note).match(/\(([^)\d]{2,30})\)/) || [])[1];
     const name = i.p ? `<a href="${playerHref(i.p, firstMarket(i.p))}"><b>${esc(i.name)}</b></a>` : `<b>${esc(i.name)}</b>`;
-    return `<div class="inj s${i.sev}"><div class="inj-top"><span>${name} <span class="muted small">${esc(i.pos || '')}</span>${i.rank && i.rank <= D.STAR_COUNT[S.league] ? ` <span class="star" data-tip="Popularity rank among offensive players">${i.rank}</span>` : ''}</span><span class="tag ${i.sev === 0 || i.sev === 3 ? 'u' : 'w'}">${esc(i.status)}</span></div>
+    return `<div class="inj s${i.sev}"><div class="inj-top"><span class="inj-who">${face(i.p)}${name} <span class="muted small">${esc(i.pos || '')}</span>${i.rank && i.rank <= D.STAR_COUNT[S.league] ? ` <span class="star" data-tip="Popularity rank among offensive players">${i.rank}</span>` : ''}</span><span class="tag ${i.sev === 0 || i.sev === 3 ? 'u' : 'w'}">${esc(i.status)}</span></div>
     <div class="small muted">${part ? `<b class="inj-part">${esc(part)}</b> · ` : ''}${i.date ? `Updated ${esc(day(i.date))}` : ''}</div>${String(i.note).length > 24 ? `<div class="small inj-note detail">${esc(i.note)}</div>` : ''}</div>`;
   };
   const team = (t) => {
@@ -905,7 +913,7 @@ search.oninput = () => {
   if (!S.h) return;
   const found = D.searchPlayers(S.h, search.value);
   results.hidden = !found.length;
-  results.innerHTML = found.map((p) => `<a href="${playerHref(p, firstMarket(p))}"><span><b>${esc(p.n)}</b>${rsTag(p)}</span><span class="muted">${esc(p.t)} · ${esc(p.p || S.h.groups[p.group].label || '')}</span></a>`).join('');
+  results.innerHTML = found.map((p) => `<a href="${playerHref(p, firstMarket(p))}"><span class="sr-who">${face(p)}<b>${esc(p.n)}</b>${rsTag(p)}</span><span class="muted">${esc(p.t)} · ${esc(p.p || S.h.groups[p.group].label || '')}</span></a>`).join('');
 };
 search.onfocus = () => { if (!S.h && !S.league) { const lg = store.get('league', 'nfl'); Promise.all([D.loadHistory(lg), D.loadLive(lg)]).then(([h, l]) => { if (!S.h) { S.h = h; S.live = l; } }).catch(() => {}); } };
 search.onkeydown = (e) => { if (e.key === 'Enter' && results.firstChild) { location.hash = results.firstChild.getAttribute('href'); search.blur(); } if (e.key === 'Escape') search.blur(); };
