@@ -135,8 +135,8 @@ async function main() {
   try {
     const { runTrack } = await import('./lib/track.mjs'); // loaded here so a broken tracker cannot stop the update
     const t = await runTrack({ dataDir: OUT, picksDir: join(ROOT, 'picks'), log });
-    const s = t.out.summary.overall;
-    log(`track: recorded ${Object.entries(t.recorded).map(([k, v]) => `${k} ${v}`).join(', ')}; ${t.graded} newly graded; ${s.plays} plays in ledger (${s.wins}-${s.losses}-${s.pushes})`);
+    const a = t.out.summary.overall.all;
+    log(`track: recorded ${Object.entries(t.recorded).map(([k, v]) => `${k} ${v}`).join(', ')}; ${t.graded} newly graded; all-time ${a.wins}-${a.losses}-${a.pushes}`);
   } catch (err) {
     log(`track: FAILED (update continues) — ${err.stack || err}`);
   }

@@ -1,27 +1,37 @@
-// Track record: every play the board suggests is written down BEFORE its game and graded
-// automatically AFTER it, so the app's advice can be judged on results, not on how it reads.
+// Track record + accuracy: every call the board makes (over or under) is written down BEFORE
+// its game and graded automatically AFTER it, so the advice is judged on results.
 //
 // Rules (kept in one place so the page and this file never disagree):
 //  - A play is recorded once, keyed league|gameId|playerId|marketKey, and never rewritten
 //    except to attach its grade. If the line moves later, the recorded line stays.
 //  - Plays are only recorded for games that have not started.
 //  - Grading reads the finished game from the league's history file.
+//  - Full play rows are kept for ROW_DAYS (always while ungraded). Older graded rows are
+//    first folded into per-day counters (`daily`), so all-time accuracy never loses history.
 import { readdir } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import * as M from '../../site/lib/markets.js';
+import { bookRows, topPlays } from '../../site/lib/data.js';
+import { wilsonInterval } from '../../site/lib/edge.js';
+import { readJson, writeJson, etDate } from './http.mjs';
 
 const { LEAGUES, marketValue, statIndexOf } = M;
-/** Same position filter the board uses (a QB is never shown a tackles prop). Optional, in case markets.js changes. */
-const fitsPosition = (league, row) => {
-  const ok = typeof M.statsFor === 'function' ? M.statsFor(league, row.player) : null;
-  return !ok || !row.market?.sum || row.market.sum.every((k) => ok.has(k));
-};
-import { bookRows, topPlays } from '../../site/lib/data.js';
-import { readJson, writeJson } from './http.mjs';
 
-export const KEEP_DAYS = 120;
-/** A lean is recorded when its weighed reasons reach this score (the board leans at 1.5; on the Dec 2026 NFL board about 4% of rows reach 4). */
+export const SCHEMA = 2;
+/** Full play rows are kept this many days after their game (ungraded rows are always kept). */
+export const ROW_DAYS = 14;
+/** If the file would grow past this, the oldest graded days are folded early. */
+export const MAX_BYTES = 2_500_000;
+/** Day counters older than this are merged into month counters (totals unchanged). */
+export const DAY_COUNTER_DAYS = 60;
+/** Fewer graded picks than this: "too few to judge". */
+export const ENOUGH = 30;
+/** "Popular" = one of the league's top-25 offensive names (data.js starRanks). */
+export const STAR_TOP = 25;
+/** "Top" plays: weighed reasons reach this score (the board leans at 1.5). */
 export const STRONG_SCORE = 4;
+/** A 6-pick flex entry needs roughly this hit rate per leg to break even (assumed payouts). */
+export const BREAK_EVEN = 0.542;
 /** One-play props: too swingy to headline (same list topPlays skips). */
 const SKIP_MARKETS = new Set(['recLong', 'rushLong']);
 /** A game that never shows up as final this long after its start is graded void. */
@@ -30,6 +40,22 @@ const MISSING_AFTER_MS = 7 * 86400000;
 export const PAYOUT_NOTE = 'ASSUMED PrizePicks 6-pick payouts: Flex 6/6 = 25x, 5/6 = 2x, 4/6 = 0.4x, otherwise 0; Power 6/6 = 37.5x, otherwise 0. PrizePicks changes its payout tables (and can lower them for popular picks), so treat these as estimates. Entries with a push or a player who did not play are marked "needs manual check": PrizePicks shrinks those entries and the reduced payout is not guessed here.';
 export const FLEX6 = { 6: 25, 5: 2, 4: 0.4 };
 export const POWER6 = { 6: 37.5 };
+
+/** Stable reason ids (the `key` of data.js factors(), with "out:<id>" collapsed to "out"). */
+export const REASON_NAMES = {
+  season: 'Season record', form: 'Recent form', role: 'Playing time', out: 'Teammate out', qb: 'Quarterback today',
+  matchup: 'Matchup', h2h: 'Past games vs opponent', venue: 'Home / road', blowout: 'Blowout risk', total: 'Game total',
+  rest: 'Back-to-back', weather: 'Weather', market: 'Sportsbook price', move: 'Line move', self: 'Own injury', low: 'Low-usage games',
+};
+export const reasonId = (key) => String(key || '').split(':')[0];
+export const STRENGTHS = ['1.5-2.5', '2.5-4', '4+'];
+export const CAL_BUCKETS = ['<50', '50-55', '55-60', '60-65', '65+'];
+
+/** Same position filter the board uses (a QB is never shown a tackles prop). Optional, in case markets.js changes. */
+const fitsPosition = (league, row) => {
+  const ok = typeof M.statsFor === 'function' ? M.statsFor(league, row.player) : null;
+  return !ok || !row.market?.sum || row.market.sum.every((k) => ok.has(k));
+};
 
 // ---------------------------------------------------------------------------
 // Hydration: the same steps as loadHistory / loadLive in site/lib/data.js
@@ -68,6 +94,7 @@ export function hydrateLive(v) {
 // Pure helpers
 // ---------------------------------------------------------------------------
 export const playKey = (p) => `${p.league}|${p.gameId}|${p.playerId}|${p.marketKey}`;
+const round = (x, p = 4) => Math.round(x * 10 ** p) / 10 ** p;
 
 export function americanToDecimal(price) {
   if (!Number.isFinite(price) || Math.abs(price) < 100) return null;
@@ -81,7 +108,7 @@ export function gradeValue(side, line, actual) {
   return (side === 'over') === over ? 'win' : 'loss';
 }
 
-/** Units won (+) or lost (−). Leans carry no stake, so they always return 0. */
+/** Units won (+) or lost (−). Unstaked plays always return 0. */
 export function profitOf(result, units, price) {
   if (!units) return 0;
   if (result === 'loss') return -units;
@@ -89,8 +116,6 @@ export function profitOf(result, units, price) {
   const d = americanToDecimal(price);
   return d === null ? 0 : round(units * (d - 1));
 }
-
-const round = (x, p = 4) => Math.round(x * 10 ** p) / 10 ** p;
 
 /** The top two reasons that back the chosen side (falls back to the strongest two of any kind). */
 function topReasons(why, side) {
@@ -100,12 +125,26 @@ function topReasons(why, side) {
   return (backing.length ? backing : list).slice(0, 2).map((x) => ({ label: x.label, text: x.text }));
 }
 
+/**
+ * Estimated chance the pick wins. Priced rows: the cautious sizing estimate behind bet.prob
+ * (season record shrunk hard toward the no-vig price). Unpriced rows: row.est (record shrunk
+ * toward 50%). Converted to the side actually picked.
+ */
+function pickProb(row, side) {
+  let pOver = null, src = null;
+  if (row.bet && Number.isFinite(row.bet.prob)) { pOver = row.bet.side === 'over' ? row.bet.prob : 1 - row.bet.prob; src = 'price'; }
+  else if (Number.isFinite(row.est)) { pOver = row.est; src = 'record'; }
+  if (pOver === null) return { prob: null, probSrc: null };
+  return { prob: round(side === 'over' ? pOver : 1 - pOver), probSrc: src };
+}
+
 function rowToPlay(league, row, kind, recordedAt) {
   const staked = kind === 'staked';
   const side = staked ? row.bet.side : row.why.verdict;
   const g = row.game || {};
+  const list = row.why?.list || [];
   return {
-    key: null,
+    key: null, v: SCHEMA,
     league, kind,
     gameId: String(row.lineRec?.gid ?? g.id),
     start: row.lineRec?.start || g.date || null,
@@ -115,26 +154,33 @@ function rowToPlay(league, row, kind, recordedAt) {
     marketKey: row.marketKey, market: row.market?.label || row.marketKey,
     line: row.line, side,
     price: staked ? row.bet.price : null,
-    book: staked ? row.bet.book : (row.lineRec?.books?.[0]?.b || null),
+    book: staked ? row.bet.book : null,
     units: staked ? row.bet.units : 0,
-    prob: staked ? round(row.bet.prob) : null,
     ev: staked ? round(row.bet.ev) : null,
+    ...pickProb(row, side),
     score: round(row.why?.score ?? 0, 2),
     star: row.star ?? null,
     seasonHit: row.rec ? `${row.rec.hits}/${row.rec.hits + row.rec.misses}` : null,
-    reasons: topReasons(row.why, side),
+    games: row.games ?? null,
+    flags: {
+      low: (row.lowN || 0) > 0,
+      qb: list.some((x) => x.key === 'qb' || (x.key?.startsWith('out:') && x.pos === 'QB')),
+      inj: Boolean(row.injury) || list.some((x) => x.key === 'self'),
+    },
+    why: list.filter((x) => x.dir && x.weight > 0).map((x) => ({ label: reasonId(x.key), dir: x.dir, weight: x.weight })),
+    reasons: kind === 'lean' ? null : topReasons(row.why, side),
     recordedAt,
     result: 'pending', actual: null, profit: null, gradedAt: null, note: null,
   };
 }
 
 /**
- * The plays the board is suggesting right now, from board rows (as built by bookRows).
- *  - staked: any row with bet.units > 0 (it has a real two-way price).
- *  - lean:   rows with NO two-way price (the whole NFL feed today) whose reasons give a
- *            side (verdict over/under), restricted to (a) the rows topPlays would put in
- *            the Top plays strip, plus (b) any row whose weighed score is at least
- *            STRONG_SCORE (4; the board itself leans at 1.5). No stake: graded W/L only.
+ * Every call the board is making right now, from board rows (as built by bookRows):
+ * any row whose lean is over or under (a staked row always leans its bet's side).
+ *  - staked: bet.units > 0 (priced, with a suggested stake).
+ *  - top:    not staked, and either in the Top plays strip (topPlays over the unstaked rows)
+ *            or weighed reasons of at least STRONG_SCORE.
+ *  - lean:   every other over/under call.
  * Never: reference-line rows, one-play markets (longest rush/reception), games already started,
  * or a stat outside the player's position (markets.js statsFor, as the board uses).
  */
@@ -142,10 +188,13 @@ export function suggestedPlays(league, rows, now = Date.now()) {
   const recordedAt = new Date(now).toISOString();
   const live = rows.filter((r) => !r.reference && !SKIP_MARKETS.has(r.marketKey) && !hasStarted(r, now) && fitsPosition(league, r));
   const out = [];
-  for (const r of live) if (r.bet?.units > 0) out.push(rowToPlay(league, r, 'staked', recordedAt));
-  const unpriced = live.filter((r) => !r.mkt && !(r.bet?.units > 0) && (r.why?.verdict === 'over' || r.why?.verdict === 'under'));
-  const picked = new Set(topPlays(unpriced).rows);
-  for (const r of unpriced) if (picked.has(r) || Math.abs(r.why.score) >= STRONG_SCORE) out.push(rowToPlay(league, r, 'lean', recordedAt));
+  const unstaked = [];
+  for (const r of live) {
+    if (r.bet?.units > 0) out.push(rowToPlay(league, r, 'staked', recordedAt));
+    else if (r.why?.verdict === 'over' || r.why?.verdict === 'under') unstaked.push(r);
+  }
+  const strip = new Set(topPlays(unstaked).rows);
+  for (const r of unstaked) out.push(rowToPlay(league, r, strip.has(r) || Math.abs(r.why.score) >= STRONG_SCORE ? 'top' : 'lean', recordedAt));
   for (const p of out) p.key = playKey(p);
   return out;
 }
@@ -170,6 +219,35 @@ export function recordPlays(ledger, candidates, now = Date.now()) {
   return { plays: [...byKey.values()], added };
 }
 
+// ---------------------------------------------------------------------------
+// Migration: older ledgers lack the learning fields. Missing = unknown (null), never a crash.
+// ---------------------------------------------------------------------------
+const DEFAULTS = {
+  v: 1, kind: 'lean', gameId: null, start: null, home: null, away: null, playerId: null, player: null, team: null, pos: null, group: null, opp: null,
+  marketKey: null, market: null, line: null, side: null, price: null, book: null, units: 0, ev: null, prob: null, probSrc: null,
+  score: null, star: null, seasonHit: null, games: null, flags: null, why: null, reasons: null,
+  recordedAt: null, result: 'pending', actual: null, profit: null, gradedAt: null, note: null,
+};
+export function migratePlay(p) {
+  if (!p || typeof p !== 'object' || !p.key) return null;
+  const q = { ...DEFAULTS };
+  for (const [k, val] of Object.entries(p)) if (val !== undefined) q[k] = val;
+  if (!p.v) {
+    // Version 1 recorded only staked plays and strong unpriced leans: those leans are today's "top".
+    if (q.kind === 'lean') q.kind = 'top';
+    if (q.prob !== null && q.kind === 'staked') q.probSrc = 'price';
+    q.v = 1;
+  }
+  if (q.kind === 'staked' && q.prob === null) q.probSrc = null;
+  return q;
+}
+
+/** Drop null fields when writing (migratePlay restores them on read). */
+const compact = (p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== null && v !== undefined));
+
+// ---------------------------------------------------------------------------
+// Grading
+// ---------------------------------------------------------------------------
 /**
  * A player's result in one game from a hydrated history.
  * { state: 'pending' } — game not final yet; { state: 'void', note } — did not play;
@@ -223,53 +301,163 @@ export function mergeLedger(prev, next) {
   return [...byKey.values()];
 }
 
-export function prune(plays, now = Date.now(), days = KEEP_DAYS) {
-  const cutoff = now - days * 86400000;
-  return plays.filter((p) => !(Date.parse(p.start) < cutoff));
+// ---------------------------------------------------------------------------
+// Counters. Every graded play adds one count to each "dimension" it belongs to.
+// Counter = [wins, losses, pushes, voids, unitsStaked, unitsWon, probSum(of wins+losses), probN].
+// daily = { 'YYYY-MM-DD' | 'YYYY-MM': { league: { dim: counter } } }
+// ---------------------------------------------------------------------------
+const ZERO = () => [0, 0, 0, 0, 0, 0, 0, 0];
+
+export function strengthOf(score) {
+  if (score === null || score === undefined) return null;
+  const a = Math.abs(score);
+  return a >= 4 ? '4+' : a >= 2.5 ? '2.5-4' : '1.5-2.5';
+}
+export function calBucket(prob) {
+  if (prob === null || prob === undefined) return null;
+  return prob < 0.5 ? '<50' : prob < 0.55 ? '50-55' : prob < 0.6 ? '55-60' : prob < 0.65 ? '60-65' : '65+';
+}
+
+/** The dimensions one graded play counts toward. */
+export function dimsOf(p) {
+  const d = new Set(['all', `k:${p.kind}`, `s:${p.side}`, `m:${p.league}:${p.marketKey}`, `pop:${p.star && p.star <= STAR_TOP ? 'star' : 'rest'}`]);
+  const st = strengthOf(p.score);
+  if (st) d.add(`str:${st}`);
+  const cb = calBucket(p.prob);
+  if (cb) d.add(`cal:${cb}`);
+  for (const r of p.why || []) {
+    if (!r?.dir || !r.label) continue;
+    d.add(`${(r.dir > 0) === (p.side === 'over') ? 'rw' : 'ra'}:${r.label}`);
+  }
+  return [...d];
+}
+
+function addPlay(daily, p) {
+  if (p.result === 'pending') return;
+  const day = p.start ? etDate(new Date(p.start)) : 'unknown';
+  const slot = ((daily[day] ||= {})[p.league] ||= {});
+  const wl = p.result === 'win' || p.result === 'loss';
+  for (const dim of dimsOf(p)) {
+    const c = (slot[dim] ||= ZERO());
+    c[{ win: 0, loss: 1, push: 2, void: 3 }[p.result]]++;
+    if (p.result !== 'void' && p.units) { c[4] = round(c[4] + p.units, 4); c[5] = round(c[5] + (p.profit || 0), 4); }
+    if (wl && p.prob !== null && p.prob !== undefined) { c[6] = round(c[6] + p.prob, 4); c[7]++; }
+  }
+}
+
+function addCounters(into, from) {
+  for (const [dim, c] of Object.entries(from)) {
+    const t = (into[dim] ||= ZERO());
+    for (let i = 0; i < t.length; i++) t[i] = round(t[i] + (c[i] || 0), 4);
+  }
+}
+
+/**
+ * Move graded rows older than ROW_DAYS into `daily`, then fold more (oldest graded first)
+ * while the file would exceed maxBytes. Ungraded rows are never folded.
+ */
+export function foldOld(plays, daily, now = Date.now(), { rowDays = ROW_DAYS, maxBytes = MAX_BYTES } = {}) {
+  const cutoff = now - rowDays * 86400000;
+  const keep = [];
+  let folded = 0;
+  for (const p of plays) {
+    if (p.result !== 'pending' && Date.parse(p.start) < cutoff) { addPlay(daily, p); folded++; } else keep.push(p);
+  }
+  let rows = keep;
+  if (maxBytes && JSON.stringify(rows.map(compact)).length > maxBytes) {
+    const graded = rows.filter((p) => p.result !== 'pending').sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    const drop = new Set();
+    let size = JSON.stringify(rows.map(compact)).length;
+    for (const p of graded) {
+      if (size <= maxBytes) break;
+      addPlay(daily, p); drop.add(p); folded++;
+      size -= JSON.stringify(compact(p)).length + 1;
+    }
+    rows = rows.filter((p) => !drop.has(p));
+  }
+  rollMonths(daily, now);
+  return { plays: rows, daily, folded };
+}
+
+/** Day counters older than DAY_COUNTER_DAYS become month counters (same totals, smaller file). */
+function rollMonths(daily, now) {
+  const cutoff = etDate(new Date(now - DAY_COUNTER_DAYS * 86400000));
+  for (const key of Object.keys(daily)) {
+    if (key.length !== 10 || key >= cutoff) continue;
+    const month = key.slice(0, 7);
+    for (const [lg, dims] of Object.entries(daily[key])) addCounters(((daily[month] ||= {})[lg] ||= {}), dims);
+    delete daily[key];
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
-function tally(plays) {
-  const s = { plays: plays.length, pending: 0, graded: 0, wins: 0, losses: 0, pushes: 0, voids: 0, winRate: null, unitsStaked: 0, unitsWon: 0, roi: null };
-  for (const p of plays) {
-    if (p.result === 'pending') { s.pending++; continue; }
-    if (p.result === 'void') { s.voids++; continue; }
-    s.graded++;
-    if (p.result === 'win') s.wins++;
-    else if (p.result === 'loss') s.losses++;
-    else if (p.result === 'push') s.pushes++;
-    s.unitsStaked += p.units || 0;
-    s.unitsWon += p.profit || 0;
-  }
-  s.unitsStaked = round(s.unitsStaked, 2);
-  s.unitsWon = round(s.unitsWon, 2);
-  s.winRate = s.wins + s.losses ? round(s.wins / (s.wins + s.losses)) : null;
-  s.roi = s.unitsStaked ? round(s.unitsWon / s.unitsStaked) : null;
-  return s;
+/** Accuracy for one counter. Pushes and voids are left out of n. */
+export function stat(c = ZERO()) {
+  const [w, l, p, v, u, won, ps, pn] = c;
+  const n = w + l;
+  const ci = n ? wilsonInterval(w, n) : null;
+  const out = { wins: w, losses: l, pushes: p, voids: v, n, accuracy: n ? round(w / n) : null, low: ci ? round(ci.low) : null, high: ci ? round(ci.high) : null, enough: n >= ENOUGH, note: n >= ENOUGH ? null : 'too few to judge' };
+  if (u) Object.assign(out, { unitsStaked: round(u, 2), unitsWon: round(won, 2), roi: round(won / u) });
+  if (pn) out.predicted = round(ps / pn);
+  return out;
 }
 
-const groupBy = (plays, keyOf) => {
-  const m = {};
-  for (const p of plays) (m[keyOf(p)] ||= []).push(p);
-  return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, tally(v)]));
-};
+function sumDays(daily, leagues, fromDay = null) {
+  const out = {};
+  for (const [day, byLeague] of Object.entries(daily)) {
+    if (fromDay && (day.length !== 10 || day < fromDay)) continue;
+    for (const lg of leagues) if (byLeague[lg]) addCounters(out, byLeague[lg]);
+  }
+  return out;
+}
 
-function breakdown(plays) {
-  const markets = groupBy(plays, (p) => `${p.league}:${p.marketKey}`);
-  for (const [k, v] of Object.entries(markets)) v.label = plays.find((p) => `${p.league}:${p.marketKey}` === k)?.market || k;
-  return { ...tally(plays), bySide: groupBy(plays, (p) => p.side), byKind: groupBy(plays, (p) => p.kind), byMarket: markets };
+function report(c, rows, label) {
+  const pick = (prefix) => Object.fromEntries(Object.entries(c).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), stat(v)]));
+  const markets = Object.entries(pick('m:')).map(([k, s]) => {
+    const [lg, mk] = k.split(':');
+    return { key: k, league: lg, marketKey: mk, label: LEAGUES[lg]?.markets.find((m) => m.key === mk)?.label || mk, ...s };
+  }).sort((a, b) => b.n - a.n);
+  const ids = new Set(Object.keys(c).filter((k) => /^r[wa]:/.test(k)).map((k) => k.slice(3)));
+  const reasons = [...ids].map((id) => {
+    const w = stat(c[`rw:${id}`]), a = stat(c[`ra:${id}`]);
+    return { id, name: REASON_NAMES[id] || id, with: w, against: a, needsReview: w.n >= ENOUGH && w.high < 0.5 };
+  }).sort((x, y) => y.with.n - x.with.n);
+  const cal = pick('cal:');
+  return {
+    label,
+    plays: rows.length,
+    pending: rows.filter((p) => p.result === 'pending').length,
+    pendingByKind: rows.filter((p) => p.result === 'pending').reduce((m, p) => ((m[p.kind] = (m[p.kind] || 0) + 1), m), {}),
+    all: stat(c.all),
+    byKind: pick('k:'),
+    bySide: pick('s:'),
+    byStrength: Object.fromEntries(STRENGTHS.map((s) => [s, stat(c[`str:${s}`])])),
+    byPopularity: { star: stat(c['pop:star']), rest: stat(c['pop:rest']) },
+    byMarket: markets,
+    byReason: reasons,
+    calibration: CAL_BUCKETS.filter((b) => c[`cal:${b}`]).map((b) => ({ bucket: b, ...stat(c[`cal:${b}`]) })),
+    units: stat(c['k:staked']),
+  };
 }
 
 /**
- * Win rate leaves out pushes and voids. Units staked counts graded plays (win, loss, push);
- * voids are as if never placed. ROI = units won / units staked. Leans add 0 to both.
+ * Accuracy per league and overall, all-time and last 7 days. Built from the folded day
+ * counters plus the graded rows still in the ledger, so dropping rows never changes it.
  */
-export function summarize(plays) {
-  const leagues = {};
-  for (const lg of Object.keys(LEAGUES)) leagues[lg] = breakdown(plays.filter((p) => p.league === lg));
-  return { overall: breakdown(plays), leagues };
+export function summarize(plays, daily = {}, now = Date.now()) {
+  const all = JSON.parse(JSON.stringify(daily));
+  for (const p of plays) addPlay(all, p);
+  const from7 = etDate(new Date(now - 6 * 86400000));
+  const leagues = Object.keys(LEAGUES);
+  const one = (lgs, label) => {
+    const rows = plays.filter((p) => lgs.includes(p.league));
+    const r = report(sumDays(all, lgs), rows, label);
+    r.last7 = stat(sumDays(all, lgs, from7).all);
+    return r;
+  };
+  return { overall: one(leagues, 'All leagues'), leagues: Object.fromEntries(leagues.map((lg) => [lg, one([lg], LEAGUES[lg].name)])) };
 }
 
 // ---------------------------------------------------------------------------
@@ -317,11 +505,12 @@ export async function gradeEntryFiles(picksDir, histories) {
 }
 
 // ---------------------------------------------------------------------------
-// One full run: read data files, record, grade, write track.json.
+// One full run: read data files, record, grade, fold, write track.json.
 // ---------------------------------------------------------------------------
-export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = Object.keys(LEAGUES), log = () => {} }) {
+export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = Object.keys(LEAGUES), log = () => {}, maxBytes = MAX_BYTES }) {
   const prevFile = await readJson(join(dataDir, 'track.json'));
-  let plays = mergeLedger(prevFile?.plays, []);
+  let plays = mergeLedger((prevFile?.plays || []).map(migratePlay).filter(Boolean), []);
+  const daily = prevFile?.daily && typeof prevFile.daily === 'object' ? prevFile.daily : {};
   const histories = {}, recorded = {};
   for (const lg of leagues) {
     const raw = await readJson(join(dataDir, `${lg}.json`));
@@ -340,21 +529,26 @@ export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = 
     }
   }
   const g = gradePlays(plays, histories, now);
-  plays = prune(g.plays, now).sort((a, b) => Date.parse(b.start) - Date.parse(a.start) || a.key.localeCompare(b.key));
+  const f = foldOld(g.plays, daily, now, { maxBytes });
+  plays = f.plays.sort((a, b) => Date.parse(b.start) - Date.parse(a.start) || a.key.localeCompare(b.key));
   const entries = await gradeEntryFiles(picksDir, histories);
   const out = {
     generatedAt: new Date(now).toISOString(),
+    schema: SCHEMA,
     rules: {
-      recorded: `Staked: every board row with a suggested stake (bet.units > 0, priced). Lean (no stake, graded win/loss only): rows with no two-way price whose reasons point over or under and that either appear in the Top plays strip or score ${STRONG_SCORE}+ in weighed reasons. Longest-reception/rush props and reference lines are never recorded. Recorded once before the game; a later line move does not change it.`,
-      graded: 'Win/loss/push against the recorded line using the final box score. Void = no box-score line for the player (did not play; in the NFL also a player who recorded no stat at all) or a listed starting pitcher who did not start; voids count for nothing. Unit profit: win = units × (decimal odds − 1), loss = −units.',
-      summary: 'Win rate excludes pushes and voids. Units staked = staked plays graded win/loss/push. ROI = units won ÷ units staked.',
-      keepDays: KEEP_DAYS,
+      recorded: `Every over/under call on the board, for games not yet started, saved once (a later line move does not change it). Kinds: staked = a suggested stake at a real price; top = in the Top plays strip or weighed reasons of ${STRONG_SCORE}+; lean = every other call. Never recorded: reference lines, longest reception/rush, stats outside the player's position.`,
+      graded: 'Win/loss/push against the saved line using the final box score. Void = no box-score line for the player (did not play; in the NFL also a player who recorded no stat at all) or a listed starting pitcher who did not start.',
+      accuracy: `Accuracy = wins ÷ (wins + losses); pushes and voids are left out. Ranges are Wilson 95% intervals. Under ${ENOUGH} graded picks = too few to judge. 50% is a coin flip; a 6-pick flex needs about ${Math.round(BREAK_EVEN * 1000) / 10}% per leg to break even (assumed payouts). Units and ROI count staked plays only.`,
+      storage: `Full rows are kept ${ROW_DAYS} days (always while ungraded); older graded rows are folded into daily counters, so all-time numbers keep every pick.`,
     },
+    breakEven: BREAK_EVEN,
+    enough: ENOUGH,
     payoutNote: PAYOUT_NOTE,
-    plays,
+    summary: summarize(plays, daily, now),
     entries,
-    summary: summarize(plays),
+    plays: plays.map(compact),
+    daily,
   };
   await writeJson(join(dataDir, 'track.json'), out);
-  return { out, recorded, graded: g.graded };
+  return { out, recorded, graded: g.graded, folded: f.folded };
 }
