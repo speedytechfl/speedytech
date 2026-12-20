@@ -1,0 +1,13 @@
+{
+  "name": "edgeboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free, self-hosted sports prop research board (NFL, NBA, MLB) built on public data.",
+  "scripts": {
+    "update": "node scripts/update.mjs",
+    "test": "node --test test/*.test.mjs",
+    "serve": "node scripts/serve.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

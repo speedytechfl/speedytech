@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../site/lib/edge.js';
+
+const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} !~ ${b}`);
+
+test('american -> decimal / implied', () => {
+  close(E.americanToDecimal(150), 2.5);
+  close(E.americanToDecimal(-200), 1.5);
+  close(E.americanToDecimal(100), 2);
+  close(E.americanToDecimal(-100), 2);
+  close(E.americanToImplied(-110), 110 / 210);
+  close(E.americanToImplied(300), 0.25);
+  assert.ok(Number.isNaN(E.americanToDecimal(0)));
+  assert.ok(Number.isNaN(E.americanToDecimal(50)));
+  assert.ok(Number.isNaN(E.americanToDecimal('abc')));
+  assert.ok(Number.isNaN(E.americanToDecimal(null)));
+});
+
+test('prob -> american round trips', () => {
+  assert.equal(E.probToAmerican(0.5), -100);
+  assert.equal(E.probToAmerican(0.6), -150);
+  assert.equal(E.probToAmerican(0.25), 300);
+  assert.equal(E.probToAmerican(2 / 3), -200);
+  assert.ok(Number.isNaN(E.probToAmerican(0)));
+  assert.ok(Number.isNaN(E.probToAmerican(1)));
+  for (const a of [-450, -110, 105, 240]) assert.equal(E.probToAmerican(E.americanToImplied(a)), a);
+});
+
+test('devig', () => {
+  const d = E.devigTwoWay(-110, -110);
+  close(d.a, 0.5); close(d.b, 0.5); close(d.hold, 220 / 210 - 1);
+  const e = E.devigTwoWay(-150, 120);
+  close(e.a + e.b, 1);
+  close(e.a, 0.6 / (0.6 + 1 / 2.2));
+  assert.equal(E.devigTwoWay(-110, null), null);
+});
+
+test('EV and Kelly', () => {
+  close(E.expectedValue(0.5, 100), 0);
+  close(E.expectedValue(0.55, -110), 0.55 * (100 / 110) - 0.45);
+  close(E.expectedValue(0.5, -110), 0.5 * (100 / 110) - 0.5);
+  close(E.kellyFraction(0.6, 100), 0.2);
+  assert.equal(E.kellyFraction(0.4, 100), 0);
+  close(E.kellyFraction(0.55, -110), (0.55 * (10 / 11) - 0.45) / (10 / 11));
+});
+
+test('hit rate excludes pushes and bad values', () => {
+  const r = E.hitRate([30, 25, 24, 20, null, 'x', 24.5], 24);
+  assert.deepEqual({ hits: r.hits, misses: r.misses, pushes: r.pushes, games: r.games }, { hits: 3, misses: 1, pushes: 1, games: 5 });
+  close(r.rate, 0.75);
+  const u = E.hitRate([30, 25, 24, 20], 24.5, 'under');
+  assert.equal(u.hits, 2); assert.equal(u.misses, 2); close(u.rate, 0.5);
+  assert.equal(E.hitRate([], 1.5).rate, null);
+  assert.equal(E.hitRate([0, 0], 0.5, 'over').rate, 0);
+  assert.equal(E.hitRate([null, undefined, '', true], 0.5).games, 0);
+  assert.equal(E.mean([null, '']), null);
+});
+
+test('streak', () => {
+  assert.deepEqual(E.currentStreak([5, 6, 7, 2, 9], 4.5), { side: 'over', length: 3 });
+  assert.deepEqual(E.currentStreak([1, 2, 9], 4.5), { side: 'under', length: 2 });
+  assert.deepEqual(E.currentStreak([5, 9], 5), { side: null, length: 0 });
+  assert.deepEqual(E.currentStreak([], 5), { side: null, length: 0 });
+});
+
+test('mean / median', () => {
+  close(E.mean([1, 2, 3, 'x']), 2); close(E.mean([1, 2]), 1.5);
+  assert.equal(E.mean([]), null);
+  assert.equal(E.median([3, 1, 2]), 2);
+  assert.equal(E.median([4, 1, 2, 3]), 2.5);
+});
+
+test('wilson interval', () => {
+  const w = E.wilsonInterval(8, 10);
+  close(w.low, 0.4902, 1e-4); close(w.high, 0.9433, 1e-4);
+  assert.equal(E.wilsonInterval(0, 0), null);
+});
+
+test('shopMarket finds best price and consensus edge', () => {
+  const m = E.shopMarket([
+    { book: 'A', over: -110, under: -110 },
+    { book: 'B', over: -120, under: 100 },
+    { book: 'C', over: 115, under: -140 },
+    { book: 'D', over: 105, under: null },
+  ]);
+  assert.equal(m.books, 3);
+  assert.equal(m.bestOver.book, 'C'); assert.equal(m.bestOver.price, 115);
+  assert.equal(m.bestUnder.book, 'B'); assert.equal(m.bestUnder.price, 100);
+  const fa = 0.5, fb = (120 / 220) / (120 / 220 + 0.5), fc = (100 / 215) / (100 / 215 + 140 / 240);
+  close(m.fairOver, (fa + fb + fc) / 3);
+  close(m.evOver, m.fairOver * 1.15 - (1 - m.fairOver));
+  assert.equal(m.arbitrage, true); // 1/2.15 + 1/2 < 1
+  const none = E.shopMarket([{ book: 'A', over: -110, under: null }]);
+  assert.equal(none.books, 0); assert.equal(none.evOver, null); assert.equal(none.bestOver.price, -110);
+});

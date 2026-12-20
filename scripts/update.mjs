@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Fetches public data and (re)builds site/data. Safe to run as often as you like:
+// finished games are cached, so a normal run only downloads what changed.
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { LEAGUES } from '../site/lib/markets.js';
+import { getJson, pool, readJson, writeJson, etDate, normName, stats as httpStats } from './lib/http.mjs';
+import * as espn from './lib/espn.mjs';
+import * as mlb from './lib/mlb.mjs';
+import { buildHistory } from './lib/build.mjs';
+import { updateLines } from './lib/oddsapi.mjs';
+import { updateEspnProps, mergeLines } from './lib/espnprops.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CACHE = resolve(process.env.CACHE_DIR || join(ROOT, '.cache'));
+const OUT = resolve(process.env.OUT_DIR || join(ROOT, 'site', 'data'));
+const ONLY = (process.env.LEAGUES || 'nba,nfl,mlb').split(',').map((s) => s.trim()).filter((k) => LEAGUES[k]);
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+/** Download any finished game we do not have yet (or that may have had stat corrections). */
+async function loadGames(league, seasonYear, list, fetchOne) {
+  const dir = join(CACHE, league, String(seasonYear), 'games');
+  const now = Date.now();
+  let fetched = 0, failed = 0;
+  const games = await pool(list, 8, async (g) => {
+    const path = join(dir, `${g.id}.json`);
+    const cached = await readJson(path);
+    const recent = now - Date.parse(g.date) < 3 * 86400000;
+    if (cached && !(recent && now - cached.fetchedAt > 6 * 3600000)) return cached;
+    try {
+      const fresh = await fetchOne(g);
+      if (!fresh.rows.length) { if (cached) return cached; failed++; log(`  ! ${league} game ${g.id} (${g.away}@${g.home}) has no box score yet`); return null; }
+      await writeJson(path, fresh);
+      fetched++;
+      return fresh;
+    } catch (err) {
+      if (cached) return cached;
+      failed++; log(`  ! ${league} game ${g.id}: ${err.message}`);
+      return null;
+    }
+  });
+  return { games: games.filter(Boolean), fetched, failed };
+}
+
+async function runEspnLeague(league) {
+  const teams = await espn.fetchTeams(league);
+  const season = await espn.resolveSeason(league);
+  const list = await espn.listSeasonGames(league, season, teams, CACHE);
+  const statKeys = LEAGUES[league].groups.all.stats;
+  const { games, fetched, failed } = await loadGames(league, season.year, list, (g) => espn.fetchGame(league, g, statKeys));
+  const positions = league === 'nfl' ? await espn.fetchPositions(league, teams, CACHE) : null;
+  const history = buildHistory(league, { season, teams, games, positions });
+  const [slate, injuries] = await Promise.all([espn.fetchSlate(league, season, teams), espn.fetchInjuries(league).catch((e) => { log(`  ! ${league} injuries: ${e.message}`); return []; })]);
+  return { history, live: { slate, next: null, injuries }, fetched, failed, listed: list.length };
+}
+
+async function runMlb() {
+  const season = await mlb.resolveSeason();
+  const teams = await mlb.fetchTeams(season.year);
+  const list = mlb.listSeasonGames(season).filter((g) => teams[g.home] && teams[g.away]);
+  const { games, fetched, failed } = await loadGames('mlb', season.year, list, (g) => mlb.fetchGame(g));
+  const history = buildHistory('mlb', { season, teams, games });
+  const { games: slate, next } = await mlb.fetchSlate();
+  // Game odds come from ESPN and are attached only on an exact team-name + day match.
+  const upcoming = slate.filter((g) => g.state !== 'post');
+  if (upcoming.length) {
+    const days = [...new Set(upcoming.map((g) => etDate(new Date(g.date))))];
+    const odds = await espn.fetchOddsByTeamNames('mlb', days).catch(() => []);
+    for (const g of upcoming) {
+      const hit = odds.filter((o) => normName(o.home) === normName(g.homeName) && normName(o.away) === normName(g.awayName) && Math.abs(Date.parse(o.date) - Date.parse(g.date)) < 6 * 3600000);
+      if (hit.length === 1) g.odds = hit[0].odds;
+    }
+  }
+  // Injuries come from ESPN; attach MLB ids by exact normalized name + team.
+  const injuries = await espn.fetchInjuries('mlb').catch((e) => { log(`  ! mlb injuries: ${e.message}`); return []; });
+  const nameToAbbr = Object.fromEntries(Object.values(teams).map((t) => [normName(t.name), t.abbr]));
+  const idByName = new Map();
+  for (const grp of Object.values(history.groups)) for (const p of grp.players) idByName.set(`${p.t}|${normName(p.n)}`, p.id);
+  for (const i of injuries) { i.team = nameToAbbr[normName(i.teamName)] || null; i.id = idByName.get(`${i.team}|${normName(i.name)}`) || null; }
+  return { history, live: { slate, next, injuries }, fetched, failed, listed: list.length };
+}
+
+async function main() {
+  const started = Date.now();
+  const meta = (await readJson(join(OUT, 'meta.json'))) || { leagues: {} };
+  meta.generatedAt = new Date().toISOString();
+  let okCount = 0;
+  for (const league of ONLY) {
+    const t0 = Date.now();
+    try {
+      const r = league === 'mlb' ? await runMlb() : await runEspnLeague(league);
+      if (!r.history.games.length) throw new Error('no finished games found for the season');
+      // Prop lines: DraftKings via ESPN (free) plus, if a key is set, more books via The Odds API.
+      const dk = await updateEspnProps(league, r.live.slate, CACHE).catch((e) => { log(`  ! ${league} props: ${e.message}`); return { lines: [], check: null, games: 0, errors: 1 }; });
+      const extra = await updateLines(league, r.history, CACHE);
+      const sources = [dk.lines.length ? 'DraftKings (via ESPN)' : null, extra.lines.length ? extra.source : null].filter(Boolean);
+      const lines = { sources, updatedAt: new Date().toISOString(), oddsApi: { enabled: Boolean(process.env.ODDS_API_KEY), updatedAt: extra.updatedAt, remaining: extra.remaining, note: extra.note }, check: dk.check, lines: mergeLines(dk.lines, extra.lines) };
+      if (dk.check) log(`  ${league} DraftKings props: ${dk.games} games, ${dk.lines.length} lines (over/under order check: ${dk.check.agree} agree, ${dk.check.disagree} disagree of ${dk.check.pairs} pairs; errors ${dk.errors})`);
+      if (dk.check?.disagree > Math.max(2, dk.check.agree * 0.05)) log(`  !! ${league}: over/under order check is failing — prices may be on the wrong side`);
+      const last = r.history.games.at(-1);
+      await writeJson(join(OUT, `${league}.json`), r.history);
+      await writeJson(join(OUT, `${league}-live.json`), { league, generatedAt: new Date().toISOString(), state: r.history.state, season: r.history.season, ...r.live, lines });
+      meta.leagues[league] = {
+        ok: true, error: null, updatedAt: new Date().toISOString(), season: r.history.season, state: r.history.state,
+        games: r.history.games.length, gamesListed: r.listed, gamesMissing: r.failed,
+        players: Object.values(r.history.groups).reduce((s, g) => s + g.players.length, 0),
+        lastGame: last.d, slate: r.live.slate.length, injuries: r.live.injuries.length, propLines: lines.lines.length,
+      };
+      okCount++;
+      log(`${league}: ${r.history.games.length}/${r.listed} games (${r.fetched} downloaded, ${r.failed} missing), ${meta.leagues[league].players} players, slate ${r.live.slate.length}, injuries ${r.live.injuries.length}, lines ${lines.lines.length} — ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    } catch (err) {
+      // Keep the previous good files for this league; just record the failure.
+      meta.leagues[league] = { ...(meta.leagues[league] || {}), ok: false, error: String(err.message || err), failedAt: new Date().toISOString() };
+      log(`${league}: FAILED — ${err.stack || err}`);
+    }
+  }
+  meta.oddsApi = Boolean(process.env.ODDS_API_KEY);
+  await writeJson(join(OUT, 'meta.json'), meta);
+  log(`done in ${((Date.now() - started) / 1000).toFixed(1)}s — ${httpStats.requests} requests, ${(httpStats.bytes / 1e6).toFixed(1)} MB, ${httpStats.retries} retries`);
+  if (!okCount) process.exit(1);
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });
