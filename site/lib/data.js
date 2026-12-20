@@ -1,6 +1,6 @@
 // Data loading + every number the dashboard shows. No DOM in here.
-import { LEAGUES, marketValue, statIndexOf, bucketOf, statsFor } from './markets.js';
-import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket, verdictOf, confirmDir, lineMove, isLowUsage } from './edge.js';
+import { LEAGUES, marketValue, statIndexOf, bucketOf, statsFor, dvpApplies } from './markets.js';
+import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket, verdictOf, supportedVerdict, confirmDir, lineMove, isLowUsage, isNextDay } from './edge.js';
 
 const cache = { history: {}, live: {} };
 
@@ -130,6 +130,36 @@ export function nextGameFor(live, team) {
   return live.slate.find((g) => (g.home === team || g.away === team) && g.state !== 'post' && Date.parse(g.date) > now - 5 * 3600000) || null;
 }
 
+/** The slate game `team` plays at (about) `start`, or null. Pick'em feeds give a start time, not a game id. */
+export function gameAt(live, team, start, within = 3 * 3600000) {
+  const at = Date.parse(start);
+  let best = null, gap = Infinity;
+  for (const g of live.slate || []) {
+    if (g.home !== team && g.away !== team) continue;
+    const d = Math.abs(Date.parse(g.date) - at);
+    if (d <= within && d < gap) { best = g; gap = d; }
+  }
+  return best;
+}
+
+/**
+ * The game `team` plays the day before `game`, when there is one: { date, played }.
+ * It may be a finished game in the history or one still on the slate and not yet played.
+ * "The day before" is by the calendar (see isNextDay), not a fixed number of hours.
+ */
+export function nightBefore(h, live, team, game) {
+  if (!game?.date) return null;
+  const at = Date.parse(game.date);
+  let prev = null;
+  const consider = (date, played) => { const t = Date.parse(date); if (t < at && (!prev || t > prev.t)) prev = { t, date, played }; };
+  for (let i = h.games.length - 1; i >= 0; i--) if (h.games[i].h === team || h.games[i].a === team) { consider(h.games[i].d, true); break; }
+  for (const g of live?.slate || []) {
+    if (g.id === game.id || (g.home !== team && g.away !== team) || /postpon|cancel/i.test(g.statusName || '')) continue;
+    consider(g.date, g.state === 'post');
+  }
+  return prev && isNextDay(prev.date, game.date) ? { date: prev.date, played: prev.played } : null;
+}
+
 // ---------- popular offensive players ----------
 // No public feed publishes how much is bet on each player, so popularity is
 // approximated by recent offensive production (last 15 games; 60 in baseball): the players who
@@ -181,7 +211,8 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
   const rec = lowN ? summarize(full, line) : season;
   const e = estimate(rec, mkt);
   const bucket = bucketOf(h.league, player.group, player.p, player.p === 'SP');
-  const dvp = opp && bucket ? h.dvp[opp]?.b?.[bucket]?.[marketKey] || null : null;
+  // Only where "what this defense allows to his position" means something for the stat.
+  const dvp = opp && bucket && dvpApplies(h.league, player, h.marketByKey[marketKey]) ? h.dvp[opp]?.b?.[bucket]?.[marketKey] || null : null;
   const row = {
     player, marketKey, market: h.marketByKey[marketKey], line, lineRec, game, opp, isHome,
     l5: win(5), l10: win(10), l20: win(20), season, vsOpp, split, rec, lowN, games: games.length,
@@ -237,8 +268,18 @@ export function dfsApps(live) {
 /** Each app's line for one player and stat: [{ app, line }]. With several lines, the one nearest `near`. */
 export function appLinesFor(live, player, marketKey, near = null) {
   const d = dfsIndex(live).get(`${player.group}:${player.id}:${marketKey}`);
-  if (!d || Date.parse(d.start) <= Date.now()) return [];
+  if (!d || Date.parse(d.start) <= Date.now() || appGame(live, player, d) === false) return [];
   return d.apps.map((a) => ({ app: a.app, line: near === null ? a.lines[Math.floor((a.lines.length - 1) / 2)] : nearest(a.lines, near) }));
+}
+/**
+ * The slate game a pick'em line belongs to. null = the slate does not list it;
+ * false = his team plays at a different time, so the line is for some other game
+ * (a stale team or a mismatched player) and must not be shown against this one.
+ */
+function appGame(live, player, d) {
+  const at = gameAt(live, player.t, d.start);
+  if (at) return at;
+  return (live.slate || []).some((g) => g.home === player.t || g.away === player.t) ? false : null;
 }
 /** Board rows built on one pick'em app's lines instead of the sportsbook's. */
 export function appRows(h, live, app) {
@@ -248,9 +289,12 @@ export function appRows(h, live, app) {
     const a = d.apps.find((x) => x.app === app);
     const player = h.players[d.g]?.get(d.pid);
     if (!a || !player || !h.marketByKey[d.m]) continue;
-    const book = (live.linesByPlayer.get(`${d.g}:${d.pid}`) || []).find((l) => l.m === d.m && l.main && !l.live) || null;
+    const at = appGame(live, player, d);
+    if (at === false) continue;
+    // The sportsbook line for the same game (same start), never one for another night.
+    const book = (live.linesByPlayer.get(`${d.g}:${d.pid}`) || []).find((l) => l.m === d.m && l.main && !l.live && Math.abs(Date.parse(l.start) - Date.parse(d.start)) <= 3 * 3600000) || null;
     const line = book ? nearest(a.lines, book.line) : a.lines[Math.floor((a.lines.length - 1) / 2)];
-    const game = (book && live.gameById.get(book.gid)) || nextGameFor(live, player.t);
+    const game = at || (book && live.gameById.get(book.gid)) || null;
     // The sportsbook's price only describes the sportsbook's own line.
     const row = buildRow(h, live, player, d.m, line, book && book.line === line ? book : null, game);
     if (row) { row.app = app; row.bookLine = book ? book.line : null; rows.push(row); }
@@ -333,7 +377,9 @@ export function keyTeammatesOut(h, live, player) {
     const load = (k) => mean(mate.g.map((r) => r[3 + idx[k]]));
     const weight = h.league === 'nba' ? load('min') : h.league === 'nfl' ? load('passAtt') + load('rushAtt') + load('targets') : 0;
     if (h.league === 'nba' ? weight < 20 : weight < 5) continue;
-    out.push({ inj, mate, weight, maybe, played: new Set(mate.g.map((r) => r[0])) });
+    // Only his games for this team: a game he played for (or against) it with another club is not "with him".
+    const played = new Set(mate.g.filter((r) => (r[1] === 1 ? h.games[r[0]].h : h.games[r[0]].a) === player.t).map((r) => r[0]));
+    out.push({ inj, mate, weight, maybe, played });
   }
   return out.sort((a, b) => b.weight - a.weight).slice(0, 3);
 }
@@ -353,6 +399,7 @@ export const isBlowout = (league, x) => BLOWOUT[league] && Math.abs(x.game.hs - 
 const TOTAL_MARKETS = { nba: new Set(['pts', 'pra', 'pr', 'pa']), nfl: new Set(['passTD', 'anyTD']) };
 // Stats that depend on who is throwing the ball.
 const QB_DEPENDENT = new Set(['recYds', 'rec', 'targets', 'recLong', 'rushRecYds']);
+const DEFENSE_MARKETS = new Set(['tackles', 'sacks']);
 const QB_MARKETS = new Set(['passYds', 'passTD', 'passCmp', 'passAtt', 'passInt', 'passRushYds']);
 
 /** `${game index}|${team}` -> the player who threw the most passes for that team in that game. */
@@ -434,7 +481,8 @@ export function factors(h, live, row, games) {
     }
   }
   // 4. Teammates out: how he has actually done without them.
-  for (const t of keyTeammatesOut(h, live, player)) {
+  // Not for a defender's own stats: who is missing from his team's offense is not a reason for his tackles.
+  for (const t of h.league === 'nfl' && DEFENSE_MARKETS.has(marketKey) ? [] : keyTeammatesOut(h, live, player)) {
     const sp = withWithout(games, player, t);
     const n0 = sp.without.length, n1 = sp.with.length, a0 = avgOf(sp.without), a1 = avgOf(sp.with);
     const label = `${t.mate.n} is ${t.inj.status.toLowerCase()}`, extra = { pos: t.mate.p, maybe: t.maybe };
@@ -446,7 +494,7 @@ export function factors(h, live, row, games) {
       add(`out:${t.mate.id}`, label, dir, 2,
         `${t.maybe ? 'He may still play, so this is not counted for either side. If he sits: in' : 'In'} ${n0} games without ${t.mate.n} he averages ${one(a0)} ${stat} vs ${one(a1)} in ${n1} with him, and went over ${line} in ${hr.hits} of ${hr.hits + hr.misses}.${n0 < 3 ? ' Too few games to lean on.' : ''}${t.maybe ? '' : unconfirmed(trend, dir, hr.hits, hr.hits + hr.misses)}`, extra);
     } else if (n0 >= 1 && n1 === 0) {
-      add(`out:${t.mate.id}`, label, 0, 0, `${n0 === 1 ? 'His one game' : `All ${n0} of his games`} for ${player.t} this season came with ${t.mate.n} out, so his numbers already describe playing without him. There is no "with him" sample to compare.`, extra);
+      add(`out:${t.mate.id}`, label, 0, 0, `${n0 === 1 ? 'His one game' : `All ${n0} of his games`} for ${player.t} this season came ${t.played.size ? `with ${t.mate.n} out` : `before ${t.mate.n} had played for ${player.t}`}, so his numbers already describe playing without him. There is no "with him" sample to compare.`, extra);
     } else if (n0 === 1) {
       add(`out:${t.mate.id}`, label, 0, 0, `Only one game without ${t.mate.n} this season (${one(a0)} ${stat}, vs ${one(a1)} in ${n1} with him). Too few to lean on.`, extra);
     } else {
@@ -515,9 +563,8 @@ export function factors(h, live, row, games) {
   }
   // 10. Rest (NBA back-to-back).
   if (h.league === 'nba' && game) {
-    let last = null;
-    for (let i = h.games.length - 1; i >= 0; i--) if (h.games[i].h === player.t || h.games[i].a === player.t) { last = h.games[i]; break; }
-    if (last && Date.parse(game.date) - Date.parse(last.d) < 30 * 3600000) add('rest', 'Back-to-back', -1, 0.5, `${player.t} also played the night before. Tired legs and managed minutes are more common on the second night.`);
+    const prev = nightBefore(h, live, player.t, game);
+    if (prev) add('rest', 'Back-to-back', -1, 0.5, `${player.t} also ${prev.played ? 'played' : 'plays'} the night before. Tired legs and managed minutes are more common on the second night.`);
   }
   // 11. Weather (NFL, outdoors).
   if (h.league === 'nfl' && game?.weather && game.indoor !== true) {
@@ -551,7 +598,12 @@ export function factors(h, live, row, games) {
   for (const x of f.filter((y) => y.key.startsWith('out:') && y.dir).sort((a, b) => b.weight - a.weight)) { if (!firstOut) x.weight = 0.25; firstOut = false; }
   const score = f.reduce((s, x) => s + x.dir * x.weight, 0);
   const pro = f.filter((x) => x.dir > 0).length, con = f.filter((x) => x.dir < 0).length;
-  return { list: f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight), score, pro, con, verdict: verdictOf(score) };
+  // A lean needs more than a score: enough games, and more than one thin reason behind it.
+  const raw = verdictOf(score);
+  const sup = supportedVerdict(raw, { graded: sg, hits: rec.hits, reasons: f });
+  f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight);
+  if (sup.held) f.push({ key: 'thin', label: 'Not enough to lean on', dir: 0, weight: 0, text: sup.held });
+  return { list: f, score, pro, con, verdict: sup.verdict, raw, held: sup.held };
 }
 
 /**
@@ -576,7 +628,9 @@ export function bestBet(row) {
   const l10 = row.l10.rate;
   const why = row.why;
   const stop =
-    best.ev <= 0 ? 'the price does not pay enough for the estimated chance'
+    !row.mkt ? 'the book shows only one side of this price, so its margin cannot be removed'
+    : best.ev <= 0 ? 'the price does not pay enough for the estimated chance'
+    : !best.units ? 'the edge is too small to be worth a stake'
     : graded < 12 ? 'too few games this season to trust the record'
     : why.list.some((x) => x.key === 'role') ? 'his playing time has changed, so the season record is stale'
     : why.list.some((x) => x.key === 'self') ? 'he is on the injury report'
@@ -585,7 +639,7 @@ export function bestBet(row) {
     : l10 === null || (best.side === 'over' ? l10 < 0.5 : l10 > 0.5) ? 'his last 10 games point the other way'
     : null;
   if (stop) return { ...best, units: 0, stop };
-  return { ...best, units: Math.max(0.25, best.units), stop: null };
+  return { ...best, stop: null };
 }
 
 /** Cross-book arbitrage and middles over every posted line (needs two or more books). */
@@ -654,7 +708,7 @@ export function gameContext(h, player, marketKey, x, line) {
     if (!x.started && player.g.filter((r) => r[2] === 1).length > player.g.length / 2) notes.push('Came off the bench (he usually starts).');
     if (x.started && player.g.filter((r) => r[2] === 1).length < player.g.length / 2) notes.push('Started (he usually comes off the bench).');
     // Second night of a back-to-back?
-    for (let i = x.gi - 1; i >= 0; i--) { const pg = h.games[i]; if (pg.h === x.team || pg.a === x.team) { if (Date.parse(g.d) - Date.parse(pg.d) < 30 * 3600000) notes.push('Second night of a back-to-back.'); break; } }
+    for (let i = x.gi - 1; i >= 0; i--) { const pg = h.games[i]; if (pg.h === x.team || pg.a === x.team) { if (isNextDay(pg.d, g.d)) notes.push('Second night of a back-to-back.'); break; } }
     if (x.stats[idx.pf] >= 5) notes.push(`Foul trouble (${x.stats[idx.pf]} fouls).`);
   }
   if (h.league === 'mlb' && player.group === 'bat') { const s = x.stats[h.groups.bat.idx.slot]; if (s) notes.push(`Batted ${s}${['', 'st', 'nd', 'rd'][s] || 'th'} in the order${x.started ? '' : ' (entered as a substitute)'}.`); }

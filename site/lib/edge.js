@@ -206,6 +206,46 @@ export function verdictOf(score, threshold = LEAN_THRESHOLD) {
 }
 
 /**
+ * Does a lean have enough behind it to be shown as a pick?
+ * raw: the verdict of the score alone ('over' | 'under' | 'none').
+ * graded / hits: the season record against this line (pushes left out).
+ * reasons: [{ key, label, dir, weight }].
+ * A lean is held back (verdict 'none', with the reason in `held`) when
+ *  - fewer than MIN_VERDICT_GAMES graded games stand behind it, or
+ *  - only one counted reason points its way, unless that one reason is the season
+ *    record itself and its 95% Wilson interval sits wholly on that side of 50%.
+ */
+export const MIN_VERDICT_GAMES = 8;
+export function supportedVerdict(raw, { graded = 0, hits = 0, reasons = [] } = {}) {
+  if (raw !== 'over' && raw !== 'under') return { verdict: 'none', held: null };
+  const want = raw === 'over' ? 1 : -1;
+  if (graded < MIN_VERDICT_GAMES) {
+    return { verdict: 'none', held: `The reasons add up to the ${raw}, but only ${graded} game${graded === 1 ? '' : 's'} this season can be judged against this line. That is too few to call a side, so no pick is given.` };
+  }
+  const agree = reasons.filter((x) => x.dir === want && x.weight > 0);
+  if (agree.length >= 2) return { verdict: raw, held: null };
+  const lone = agree[0];
+  if (lone && lone.key === 'season') {
+    const ci = wilsonInterval(hits, graded);
+    if (ci && (want > 0 ? ci.low > 0.5 : ci.high < 0.5)) return { verdict: raw, held: null };
+    return { verdict: 'none', held: `Only the season record points to the ${raw} and nothing else backs it up. ${hits} of ${graded} is not far enough from 50-50 to stand on its own, so no pick is given.` };
+  }
+  return { verdict: 'none', held: `Only one reason points to the ${raw}${lone ? ` (${lone.label})` : ''} and nothing else backs it up, so no pick is given.` };
+}
+
+/**
+ * Is `later` on the calendar day after `earlier`? Used for back-to-backs: a 1 PM game
+ * followed by a 7:30 PM game the next day is one (30.5 hours apart), a 10:30 PM game
+ * followed by a noon game two days later is not (37.5 hours). Days are counted in
+ * US Pacific standard time, where no NBA game crosses midnight.
+ */
+export function isNextDay(earlier, later) {
+  const day = (d) => Math.floor((Date.parse(d) - 8 * 3600000) / 86400000);
+  const a = day(earlier), b = day(later);
+  return Number.isFinite(a) && Number.isFinite(b) && b - a === 1;
+}
+
+/**
  * A trend ("he does less on the road", "his last 5 are down") is measured against the
  * player's own average, not against the line. It may only count for a side when the
  * games behind it did not clearly land on the OTHER side of the line: a dip that still

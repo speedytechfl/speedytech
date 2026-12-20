@@ -144,3 +144,17 @@ export function marketsFor(league, player, markets) {
   const ok = statsFor(league, player);
   return ok ? markets.filter((m) => m.sum.every((k) => ok.has(k))) : markets;
 }
+
+/**
+ * Does "what this defense allows to his position" mean anything for this stat?
+ * The table is a per-game total over every player at the position, so it is not used for
+ *  - a stat outside the player's position (a receiver bucket on a two-way player's tackles),
+ *  - longest reception / longest rush (adding up several players' longest plays describes nothing),
+ *  - minutes (a defense does not allow minutes).
+ */
+const NO_DVP = new Set(['recLong', 'rushLong', 'min']);
+export function dvpApplies(league, player, market) {
+  if (!market || NO_DVP.has(market.key)) return false;
+  const ok = statsFor(league, player);
+  return !ok || market.sum.every((k) => ok.has(k));
+}

@@ -4,11 +4,14 @@
 // "Favorable" means conditions are predictable: a close game where starters
 // play their normal minutes, settled injury reports, calm weather, a stable
 // line. "Unfavorable" means something can break a player's usual workload.
-import { starRanks, STAR_COUNT } from './data.js';
+import { starRanks, STAR_COUNT, nightBefore } from './data.js';
 
 const CFG = {
   nba: { blowout: 10.5, close: 4.5, highTotal: 232, lowTotal: 216, spreadMove: 2.5, totalMove: 4 },
-  nfl: { blowout: 9.5, close: 3.5, highTotal: 48, lowTotal: 40, spreadMove: 2, totalMove: 2.5 },
+  // The NFL "open" is the look-ahead number posted a week or more before kickoff, so a
+  // few points of drift is routine (the median slate game moves 2.5 on the spread and 3
+  // on the total). Only a move well beyond that is flagged.
+  nfl: { blowout: 9.5, close: 3.5, highTotal: 48, lowTotal: 40, spreadMove: 5, totalMove: 6, staleOpen: true },
   mlb: { blowout: null, close: null, highTotal: 9.5, lowTotal: 7.5, spreadMove: null, totalMove: 1 },
 };
 const UNSETTLED = /question|doubt|day-to-day|game.time/i;
@@ -26,8 +29,9 @@ export function scoreGame(league, g, inj = [], b2b = []) {
     else add(0, `${fav} favored by ${by}: normal game expected.`);
   }
   if (o && o.total !== null && o.total !== undefined) {
-    if (o.total >= c.highTotal) add(1, `High total (${o.total}): good for overs.`);
-    else if (o.total <= c.lowTotal) add(0, `Low total (${o.total}): lean unders.`);
+    // Context only: the total is public, so every prop line is already set with it in mind.
+    if (o.total >= c.highTotal) add(0, `High total (${o.total}): more scoring expected, but the prop lines already account for it.`);
+    else if (o.total <= c.lowTotal) add(0, `Low total (${o.total}): less scoring expected, but the prop lines already account for it.`);
   }
   // Basketball is always indoors, so it earns nothing for it.
   if (league === 'nba') { /* no weather */ }
@@ -50,10 +54,10 @@ export function scoreGame(league, g, inj = [], b2b = []) {
       const bits = [];
       if (c.spreadMove && ds >= c.spreadMove) bits.push(`spread ${o.open.spread} → ${o.spread}`);
       if (c.totalMove && dt >= c.totalMove) bits.push(`total ${o.open.total} → ${o.total}`);
-      add(-1, `Big line move (${bits.join(', ')}): find out why first.`);
+      add(-1, `Big line move ${c.staleOpen ? 'since the early line ' : ''}(${bits.join(', ')}): find out why first.`);
     }
   }
-  for (const t of b2b) add(-1, `${t} plays the night before (second night of a back-to-back): stars may rest.`);
+  for (const t of b2b) add(-1, `${t} is on the second night of a back-to-back: stars may rest.`);
   if (!o) add(0, 'No odds posted yet.');
   const score = out.reduce((s, r) => s + r.pts, 0);
   const worst = Math.min(0, ...out.map((r) => r.pts));
@@ -72,9 +76,7 @@ export function rateGame(h, live, g) {
   if (h.league === 'nba') {
     for (const t of [g.away, g.home]) {
       // The night before may be a finished game in the history or a game still on the slate.
-      const last = h.games[h.teamLast[t]], at = Date.parse(g.date);
-      const before = [last?.d, ...live.slate.filter((x) => x.id !== g.id && (x.home === t || x.away === t)).map((x) => x.date)].filter(Boolean).map((d) => at - Date.parse(d));
-      if (before.some((ms) => ms > 0 && ms < 30 * 3600000)) b2b.push(t);
+      if (nightBefore(h, live, t, g)) b2b.push(t);
     }
   }
   return scoreGame(h.league, g, inj, b2b);

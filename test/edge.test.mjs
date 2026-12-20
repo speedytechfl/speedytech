@@ -178,3 +178,50 @@ test('isLowUsage: quarterbacks by attempts, everyone else by zero looks', () => 
   assert.equal(E.isLowUsage('skill', 0, 2), false);
   assert.equal(E.isLowUsage('qb', null, 30), false);
 });
+
+test('supportedVerdict: a lean needs a sample and more than one thin reason', () => {
+  const r = (key, dir, weight = 1.5) => ({ key, label: key, dir, weight });
+  // Two agreeing reasons and enough games: the lean stands.
+  assert.deepEqual(E.supportedVerdict('over', { graded: 12, hits: 7, reasons: [r('matchup', 1), r('form', 1, 1)] }), { verdict: 'over', held: null });
+  // Too few games, however many reasons agree.
+  const few = E.supportedVerdict('over', { graded: 7, hits: 7, reasons: [r('season', 1), r('matchup', 1)] });
+  assert.equal(few.verdict, 'none'); assert.match(few.held, /only 7 games/);
+  // One reason alone is not a pick...
+  const lone = E.supportedVerdict('under', { graded: 20, hits: 10, reasons: [r('matchup', -1), r('form', 1, 1), r('move', 0, 0)] });
+  assert.equal(lone.verdict, 'none'); assert.match(lone.held, /Only one reason points to the under \(matchup\)/);
+  // ...a reason shown at zero weight does not count as support...
+  assert.equal(E.supportedVerdict('over', { graded: 20, hits: 10, reasons: [r('matchup', 1), r('out', 1, 0)] }).verdict, 'none');
+  // ...unless it is the season record and that record is clear of 50-50 (Wilson 95%).
+  assert.equal(E.supportedVerdict('over', { graded: 13, hits: 11, reasons: [r('season', 1)] }).verdict, 'over'); // interval 58%-96%
+  const soft = E.supportedVerdict('over', { graded: 13, hits: 9, reasons: [r('season', 1)] }); // interval 42%-87%
+  assert.equal(soft.verdict, 'none'); assert.match(soft.held, /9 of 13 is not far enough from 50-50/);
+  assert.equal(E.supportedVerdict('under', { graded: 13, hits: 2, reasons: [r('season', -1)] }).verdict, 'under');
+  assert.deepEqual(E.supportedVerdict('none', { graded: 30, hits: 15, reasons: [] }), { verdict: 'none', held: null });
+});
+
+test('isNextDay: back-to-backs by the calendar, not by a number of hours', () => {
+  assert.equal(E.isNextDay('2026-12-19T18:00Z', '2026-12-21T00:30Z'), true); // 1 PM ET, then 7:30 PM ET the next day (30.5 h)
+  assert.equal(E.isNextDay('2026-12-20T00:00Z', '2026-12-21T00:00Z'), true); // 7 PM, 7 PM
+  assert.equal(E.isNextDay('2026-12-20T03:30Z', '2026-12-20T20:30Z'), true); // 10:30 PM ET, then 3:30 PM ET (17 h)
+  assert.equal(E.isNextDay('2026-12-19T03:30Z', '2026-12-20T17:00Z'), false); // 10:30 PM ET, a day off, noon ET (37.5 h)
+  assert.equal(E.isNextDay('2026-12-20T00:00Z', '2026-12-20T03:30Z'), false); // same night
+  assert.equal(E.isNextDay('2026-12-20T00:00Z', '2026-12-22T00:00Z'), false);
+  assert.equal(E.isNextDay(null, '2026-12-22T00:00Z'), false);
+});
+
+test('known answers: de-vig, EV, Kelly and Wilson', () => {
+  // -150 / +130: implied 60% and 43.478%, hold 3.478%, fair 57.98% / 42.02%.
+  const d = E.devigTwoWay(-150, 130);
+  close(d.hold, 0.6 + 100 / 230 - 1); close(d.a, 0.579832, 1e-6); close(d.b, 0.420168, 1e-6);
+  // 55% at +120 wins 1.2 or loses 1: EV 0.55*1.2 - 0.45 = +0.21; Kelly (0.55*1.2-0.45)/1.2 = 17.5%.
+  close(E.expectedValue(0.55, 120), 0.21); close(E.kellyFraction(0.55, 120), 0.175);
+  // Quarter Kelly of 17.5% is 4.375 units, held to the one-unit cap the board uses.
+  assert.equal(E.sizing(0.55, 120, { cap: 1 }).units, 1);
+  // 60% at -150 is exactly break-even: no stake.
+  close(E.expectedValue(0.6, -150), 0); assert.equal(E.sizing(0.6, -150, { cap: 1 }).units, 0);
+  // Wilson 95% for 15 of 20: 53.1% to 88.8%. For 50 of 100: 40.4% to 59.6%.
+  const w = E.wilsonInterval(15, 20); close(w.low, 0.5313, 1e-4); close(w.high, 0.8881, 1e-4);
+  const v = E.wilsonInterval(50, 100); close(v.low, 0.4038, 1e-4); close(v.high, 0.5962, 1e-4);
+  // A real arbitrage: +105 / +105 across two books returns 102.5 on 100 whichever side wins.
+  const a = E.arbStakes(105, 105, 100); close(a.payout, 102.5); close(a.stakeOver, 50); assert.equal(a.isArb, true);
+});
