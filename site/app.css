@@ -184,3 +184,12 @@ body.has-tray main { padding-bottom: 70px; } body.has-tray .foot { padding-botto
 .rate-r{display:flex;gap:8px;align-items:flex-start;margin:4px 0;line-height:1.4}
 .rate-r .dot{width:14px;flex:none;color:var(--faint)}.rate-r .dot.up{color:var(--over)}.rate-r .dot.down{color:var(--under)}
 .grid.g2{align-items:start}
+
+/* phone cards */
+.pcards{display:grid;gap:10px}
+.pcard{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:var(--radius);padding:10px 12px;display:flex;flex-direction:column;gap:6px;cursor:pointer}
+.pcard.o{border-left-color:var(--over)}.pcard.u{border-left-color:var(--under)}
+.pc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.pc-rates{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+.pc-rates label{display:block;font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+.pcard .spark{width:100%}
