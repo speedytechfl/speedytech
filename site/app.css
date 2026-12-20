@@ -206,3 +206,5 @@ body:not(.simple) .simple-only{display:none!important}
 .tldr{margin:10px 0 16px}.tldr ul{margin:8px 0 0;padding-left:18px;line-height:1.7}
 .sub{max-width:70ch}
 .prose{overflow-wrap:anywhere}.prose table{display:block;overflow-x:auto;max-width:100%}.prose pre,.prose code{white-space:pre-wrap;word-break:break-word}
+
+.thsel{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 6px;font:inherit;font-weight:700;text-transform:none;cursor:pointer}
