@@ -231,3 +231,12 @@ th{color:var(--gold)}
 .move{color:var(--caution)}
 
 input.theirs{width:74px;text-align:center;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}input.theirs.typed{border-color:var(--gold)}
+
+/* contrast: small text must reach WCAG AA (4.5:1) on its real background */
+:root{--faint:#8c8c8c}
+.hr small{color:rgba(255,255,255,.88)}.hr.h-na small{color:var(--faint)}
+.tag.o,button.add.on,.seg button.on.o{background:#15803d}button.add.on{border-color:#15803d}
+
+.tile.good{background:var(--g1);border-color:rgba(34,197,94,.5)}.tile.good b,.tile.good small{color:var(--over)}
+.tile.bad{background:var(--r1);border-color:rgba(255,59,48,.5)}.tile.bad b,.tile.bad small{color:var(--under)}
+.tile.good,.tile.bad{border-top-width:3px}.tile.good{border-top-color:var(--over)!important}.tile.bad{border-top-color:var(--under)!important}
