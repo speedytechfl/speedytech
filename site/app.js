@@ -118,13 +118,16 @@ function viewBoard() {
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
   const key = SORTS[b.sort] || SORTS.edge;
   rows.sort((x, y) => { const a = key(x), c = key(y); if (a === null || a === undefined) return 1; if (c === null || c === undefined) return -1; return typeof a === 'string' ? b.dir * a.localeCompare(c) : b.dir * (a - c); });
+  // Overs at the top, no-lean in the middle, unders at the bottom; the chosen sort applies inside each group.
+  const grp = (r) => (r.lean === 'over' && r.why.verdict === 'over' ? 0 : r.why.verdict === 'under' ? 2 : 1);
+  rows = rows.map((r, i) => [r, i]).sort((x, y) => grp(x[0]) - grp(y[0]) || x[1] - y[1]).map((x) => x[0]);
   const priced = rows.some((r) => r.mkt);
   const top = b.q ? { rows: [] } : D.topPlays(rows);
   const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? 'sorted' : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${label}${b.sort === k ? (b.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
   const mk = (b.source === 'book' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} props board</h1>
-  <p class="sub">Every hit rate is how often the player went <b>over</b> the line. Green = overs hitting, red = unders hitting. ${stars ? `Showing the <b>top ${D.STAR_COUNT[S.league]} offensive players</b> and offensive stats only, biggest names first. ` : ''}${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : 'These are <b>reference lines</b> (last-10 average), not sportsbook lines — open a player to set the real line.'}</p>
+  <p class="sub">Every hit rate is how often the player went <b>over</b> the line. Green = overs hitting, red = unders hitting. ${stars ? `Showing the <b>top ${D.STAR_COUNT[S.league]} offensive players</b> and offensive stats only, biggest names first. ` : ''}Over picks are listed at the top, under picks at the bottom. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : 'These are <b>reference lines</b> (last-10 average), not sportsbook lines — open a player to set the real line.'}</p>
   ${top.rows.length ? `<div class="topplays"><div class="tp-head"><b>Top plays</b> <span class="muted small">${top.staked ? 'strongest suggested stakes right now — price, reasons and recent form all agree' : 'strongest leans by reasons (no prices posted, so no stakes)'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.bet?.units ? r.bet.side : r.why.verdict; const reason = r.why.list.find((x) => x.dir === (side === 'over' ? 1 : -1)); return `<a class="tp" href="${playerHref(r.player, r.marketKey, r.line)}"><div class="tp-top"><b>${esc(r.player.n)}</b>${r.bet?.units ? `<span class="tag o">${r.bet.units}u</span>` : ''}</div><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${r.isHome ? 'vs' : '@'} ${esc(r.opp)}` : ''}</div><div class="tp-pick"><span class="tag ${side === 'over' ? 'o' : 'u'}">${side.toUpperCase()}</span> <b>${r.line}</b> ${esc(r.market.label)}${r.bet?.units ? ` <span class="price muted">${odds(r.bet.price)}</span>` : ''}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(reason.text) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     ${popSeg()}
@@ -206,7 +209,7 @@ function viewPickem() {
     const side = pOver === null ? null : pOver >= 0.5 ? 'over' : 'under';
     const p = pOver === null ? null : Math.max(pOver, 1 - pOver);
     return { r, k, theirs, line, pOver, side, p, edge: p === null ? null : p - be, exact: fair?.exact };
-  }).sort((a, b) => (b.p ?? -1) - (a.p ?? -1));
+  }).sort((a, b) => ({ over: 0, under: 2 }[a.side] ?? 1) - ({ over: 0, under: 2 }[b.side] ?? 1) || (a.side === 'under' ? (a.p ?? -1) - (b.p ?? -1) : (b.p ?? -1) - (a.p ?? -1)));
   app.innerHTML = `${stateBanner()}<h1>Pick'em edge finder</h1>
   <p class="sub">PrizePicks, Betr and Underdog pay fixed multipliers, so a leg is only worth taking when its true chance beats the break-even for your entry type. This page uses the sportsbook's own price with the margin removed as the "true chance". Type the line your app shows in <b>Their line</b> — if it differs from the sportsbook line, the row is re-priced from the sportsbook's alternate ladder.</p>
   <div class="controls">

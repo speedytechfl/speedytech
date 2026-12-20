@@ -496,5 +496,7 @@ export function topPlays(rows, n = 6) {
   const pool = staked.length ? staked : rows.filter((r) => r.why.verdict !== 'none' && !r.reference).sort((a, b) => Math.abs(b.why.score) - Math.abs(a.why.score));
   const seen = new Set(), out = [];
   for (const r of pool) { if (seen.has(r.player.id)) continue; seen.add(r.player.id); out.push(r); if (out.length === n) break; }
+  const sideOf = (r) => (r.bet?.units ? r.bet.side : r.why.verdict);
+  out.sort((x, y) => (sideOf(x) === 'over' ? 0 : 1) - (sideOf(y) === 'over' ? 0 : 1));
   return { rows: out, staked: staked.length > 0 };
 }
