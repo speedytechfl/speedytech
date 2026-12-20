@@ -1,6 +1,6 @@
 /* Track record page. Built on the app's tokens: green = win, red = loss, grey = tie or void. */
 .tr-section { margin-top: var(--s5); }
-.tr-section h2 .small, .tr-mini h3 .small { font-family: var(--body); font-weight: 400; letter-spacing: 0; margin-left: var(--s2); }
+.tr-section h2 .small, .tr-mini h3 .small { font-family: var(--body); font-weight: 450; letter-spacing: 0; margin-left: var(--s2); }
 .tr-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); margin: 0 0 var(--s3); font-size: var(--fs-lg); }
 .tr-headline > b { font: 700 var(--fs-3xl)/1 var(--display); }
 .tr-sub { flex-basis: 100%; font-size: var(--fs-md); color: var(--muted); }
