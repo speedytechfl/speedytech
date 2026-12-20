@@ -15,4 +15,4 @@ createServer(async (req, res) => {
     const body = await readFile(file);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body);
   } catch { res.writeHead(404).end('not found'); }
-}).listen(port, () => console.log(`EdgeBoard on http://localhost:${port}`));
+}).listen(port, () => console.log(`Speedy Sports Props on http://localhost:${port}`));

@@ -2,7 +2,7 @@
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-const UA = 'edgeboard/1.0 (personal stats dashboard)';
+const UA = 'speedy-sports-props/1.0 (personal stats dashboard)';
 export const stats = { requests: 0, bytes: 0, retries: 0 };
 
 export async function getJson(url, { retries = 4, timeoutMs = 30000, headers = {}, wantHeaders = false } = {}) {

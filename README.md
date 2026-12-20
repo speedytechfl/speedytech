@@ -1,4 +1,4 @@
-# EdgeBoard
+# Speedy Sports Props
 
 A free, self-updating prop research board for the **NFL, NBA and MLB**, built only on public data.
 It does what the paid tools do — hit rates against the line, matchup rankings, line movement,

@@ -291,7 +291,7 @@ function toggleLeg(r, side) {
 }
 function entryDoc() {
   const e = entryState(), legs = e.list.flatMap((x) => x.legs), first = legs.map((l) => l.start).filter(Boolean).sort()[0];
-  return exportEntries(e.list, { slate: `${LEAGUES[S.league].name}${first ? ` ${new Date(first).toLocaleDateString('en-CA')} · first game ${when(first)}` : ''}`, source: `${(S.live?.lines?.sources || []).join(' + ') || 'Reference'} lines via EdgeBoard`, note: "Built in the EdgeBoard entry tray. Nothing was placed. Hit rates are games over the line / games played. Real pick'em lines may differ." });
+  return exportEntries(e.list, { slate: `${LEAGUES[S.league].name}${first ? ` ${new Date(first).toLocaleDateString('en-CA')} · first game ${when(first)}` : ''}`, source: `${(S.live?.lines?.sources || []).join(' + ') || 'Reference'} lines via Speedy Sports Props`, note: "Built in the Speedy Sports Props entry tray. Nothing was placed. Hit rates are games over the line / games played. Real pick'em lines may differ." });
 }
 function renderTray() {
   let el = $('#tray');
@@ -322,10 +322,10 @@ function trayClick(ev) {
   else if (t.dataset.act === 'clear') { e.legs = []; trayMsg = ''; }
   else if (t.dataset.act === 'json' || t.dataset.act === 'md') {
     const doc = entryDoc(), text = t.dataset.act === 'json' ? JSON.stringify(doc, null, 2) : entriesMarkdown(doc);
-    (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => done('Copied.'), () => { const w = window.open('', '_blank'); if (w) { w.document.title = 'EdgeBoard entries'; w.document.body.innerHTML = `<pre>${esc(text)}</pre>`; done('Opened in a new tab.'); } else done('Copy was blocked by the browser — use Download.'); });
+    (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => done('Copied.'), () => { const w = window.open('', '_blank'); if (w) { w.document.title = 'Speedy Sports Props entries'; w.document.body.innerHTML = `<pre>${esc(text)}</pre>`; done('Opened in a new tab.'); } else done('Copy was blocked by the browser — use Download.'); });
     return;
   } else if (t.dataset.act === 'dl') {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(entryDoc(), null, 2)], { type: 'application/json' })); a.download = `edgeboard-${S.league}-entries.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); done('Downloaded.');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(entryDoc(), null, 2)], { type: 'application/json' })); a.download = `speedy-sports-props-${S.league}-entries.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); done('Downloaded.');
     return;
   } else return;
   saveEntries(); renderTray();
@@ -635,7 +635,7 @@ function viewAbout() {
   const m = S.meta;
   app.innerHTML = `<div class="prose"><h1>How it works</h1>
   <div class="panel pad tldr"><b>The short version</b><ul><li><b class="over">Green</b> = over. <b class="under">Red</b> = under. Grey = no pick.</li><li>Start on the <b>Props board</b>. The best bets are at the top.</li><li>Tap a player. Read the one-line verdict, look at the chart, check the reasons.</li><li>Check <b>Injuries</b> and <b>Games &amp; odds</b> before you bet. Skip red boxes unless you know why.</li><li>Tap ＋ to build a 6-pick entry. <b>Track record</b> shows how past picks did.</li><li>Never bet more than the suggested units. Most props are a pass.</li></ul></div>
-  <p>EdgeBoard rebuilds itself from public data on a schedule. Nothing here is proprietary: it is the same box scores and posted lines the paid tools repackage.</p>
+  <p>Speedy Sports Props rebuilds itself from public data on a schedule. Nothing here is proprietary: it is the same box scores and posted lines the paid tools repackage.</p>
   <h2>Where the numbers come from</h2><ul>
   <li><b>NBA &amp; NFL</b> game logs, schedules, injuries, weather and game odds: ESPN's public API.</li><li><b>MLB</b> game logs, schedule and probable pitchers: the official MLB Stats API.</li>
   <li><b>Prop lines</b>: DraftKings lines as republished by ESPN. NBA lines include prices and the alternate ladder; NFL lines come without prices.</li>
