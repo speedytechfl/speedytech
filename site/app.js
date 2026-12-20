@@ -155,7 +155,16 @@ const whoLine = (r, withLogo = true) => `${withLogo ? logo(r.player.t) : ''}${es
 // ---------- routing ----------
 const firstMarket = (p) => S.h.cfg.markets.find((m) => m.group === p.group).key;
 function setTitle(page) { document.title = `${page ? `${page} · ` : ''}${S.league ? `${LEAGUES[S.league].name} · ` : ''}Speedy Sports Props`; }
+/** Where Back on a player page goes: the last list page you were on, at the spot you left it. */
+function backTarget() { return S.backTo && S.backTo.startsWith(`#/${S.league}/`) ? S.backTo : `#/${S.league}/props`; }
+function backLabel() { const v = backTarget().split('/')[2] || 'props'; return VIEWS.find((x) => x[0] === v)?.[1] || 'Props Board'; }
+function goBack() { const to = backTarget(); S.restore = to; location.hash = to; }
+
 async function route() {
+  // Remember where you were on the page you are leaving, so Back can put you there again.
+  if (S.hashNow && !/\/player\//.test(S.hashNow)) { (S.scrolls ||= {})[S.hashNow] = scrollY; if (/\/player\//.test(location.hash)) S.backTo = S.hashNow; }
+  const cameFromPlayer = /\/player\//.test(S.hashNow || '');
+  S.hashNow = location.hash;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (!S.meta) S.meta = await D.loadMeta().catch(() => null);
   if (!S.meta) { app.innerHTML = empty('No Data Yet', 'The first update has not finished. Reload in a few minutes.'); return; }
@@ -190,6 +199,8 @@ async function route() {
   const before = samePlayer ? $('.chartbox')?.getBoundingClientRect() : null;
   if (!samePlayer) window.scrollTo(0, 0);
   S.render();
+  if (S.view !== 'player' && (S.restore === location.hash || cameFromPlayer) && S.scrolls?.[location.hash]) window.scrollTo(0, S.scrolls[location.hash]);
+  S.restore = null;
   if (samePlayer) {
     const box = $('.chartbox');
     if (box) {
@@ -436,7 +447,7 @@ function renderTray() {
   el.hidden = false; document.body.classList.add('has-tray'); el.classList.toggle('open', Boolean(st.open));
   const problems = entryProblems(e.legs).map(sentence), notes = correlationNotes(e.legs), now = Date.now();
   const tabs = st.list.map((x, i) => `<button data-entry="${i}" class="${i === st.cur ? 'on' : ''}"><span class="wide">Entry&nbsp;</span>${esc(x.name)}<span class="n">${x.legs.length}/${ENTRY_SIZE}</span></button>`).join('');
-  const bar = (hint) => `<div class="tray-bar" data-act="toggle"><b>My Entries</b><div class="seg">${tabs}</div>${hint ? `<span class="small muted">${hint}</span>` : ''}<span class="tray-open">${st.open ? 'Close' : 'Open'}</span></div>`;
+  const bar = (hint) => `<div class="tray-bar" data-act="toggle">${S.view === 'player' ? '<button class="tray-back" data-act="back" aria-label="Back to the list">Back</button>' : ''}<b>My Entries</b><div class="seg">${tabs}</div>${hint ? `<span class="small muted">${hint}</span>` : ''}<span class="tray-open">${st.open ? 'Close' : 'Open'}</span></div>`;
   if (!st.open) { el.innerHTML = bar(e.legs.length ? (problems.length ? esc(problems[0]) : `Entry ${esc(e.name)} is ready`) : 'Press + on any prop to start an entry'); return; }
   el.innerHTML = `${bar('')}
   <div class="tray-body">
@@ -452,6 +463,7 @@ function trayClick(ev) {
   const t = ev.target.closest('button,[data-act]'); if (!t) return;
   const st = entryState(), e = currentEntry();
   const done = (msg) => { const d = $('#trayDone'); if (d) d.textContent = msg; };
+  if (t.dataset.act === 'back') { ev.stopPropagation(); goBack(); return; }
   if (t.dataset.entry !== undefined) { st.cur = Number(t.dataset.entry); st.open = true; trayMsg = ''; ev.stopPropagation(); }
   else if (t.dataset.side) { e.legs[Number(t.dataset.i)].side = t.dataset.side; }
   else if (t.dataset.rm !== undefined) { e.legs.splice(Number(t.dataset.rm), 1); trayMsg = ''; }
@@ -729,7 +741,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const repOk = rep && rep.games.length >= 3;
   const inj = S.live.injuryById.get(p.id);
   const shot = shotUrl(p);
-  const go = (m, l, s) => { location.hash = playerHref(p, m, l, s); };
+  const go = (m, l, s) => { location.replace(playerHref(p, m, l, s)); };
   // A "last N" window that already covers the whole season would just repeat the Season row.
   const windows = [...[5, 10, 20].filter((n) => all.length > n).map((n) => [`Last ${n}`, all.slice(0, n)]), ['Season', all], ...(lowN ? [[`Full Games Only (${all.length - lowN})`, D.fullGames(all)]] : []), ['Home', all.filter((x) => x.home)], ['Away', all.filter((x) => !x.home)]];
   if (opp) windows.push([`vs ${opp}`, all.filter((x) => x.opp === opp)]);
@@ -740,7 +752,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const rate = sum.rate === null ? null : side === 'under' ? 1 - sum.rate : sum.rate;
   const mini = (m) => { const on = m.key === market.key, g = D.relevantGames(S.h, p, m.key), ml = on ? line : D.playerLines(S.live, p, m.key).find((l) => l.main)?.line ?? D.referenceLine(g); const sm = D.summarize(g.slice(0, 10), ml); return `<div class="mini ${on ? 'on' : ''}" data-m="${m.key}"><div class="mini-h"><b>${mlabel(m)}</b><span class="muted small">Line ${ml ?? '–'}</span></div>${spark(p, m.key, ml, 10, 190, 44, on ? lc : '')}<div class="small muted">Avg ${f1(sm.avg)} · Over ${sm.hits} of ${sm.hits + sm.misses}</div></div>`; };
   const reasonSide = (x) => (x.dir ? (x.dir < 0 ? 'under' : 'over') : side);
-  app.innerHTML = `<div class="phead"><img class="shot" src="${shot}" alt="" onerror="this.remove()"><div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
+  app.innerHTML = `<a class="backlink" href="${backTarget()}" data-back>${esc(backLabel())}</a><div class="phead"><img class="shot" src="${shot}" alt="" onerror="this.remove()"><div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
     <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div>
   ${gameBar(game, p, why, market)}
   <div class="chips statchips">${markets.map((m) => `<span class="chip ${m.key === market.key ? 'on' : ''}" data-m="${m.key}">${mlabel(m)}</span>`).join('')}</div>
@@ -967,6 +979,7 @@ async function refresh() {
 setInterval(refresh, 60000);
 setInterval(freshness, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('click', (ev) => { const a = ev.target.closest('a[data-back]'); if (a) { ev.preventDefault(); goBack(); } });
 window.addEventListener('hashchange', route);
 route();
 

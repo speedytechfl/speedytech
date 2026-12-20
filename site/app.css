@@ -209,6 +209,10 @@ button.add:hover { border-color: var(--text); } button.add.on { width: auto; min
 .game a.more { align-self: flex-start; font-size: var(--fs-sm); font-weight: 600; }
 
 /* ---------- player ---------- */
+.backlink { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 var(--s3); padding: 6px 12px 6px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font: 600 var(--fs-md)/1 var(--display); letter-spacing: .05em; transition: color .15s, border-color .15s; }
+.backlink::before, .tray-back::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); margin-left: 3px; }
+.backlink:hover { color: var(--text); border-color: #555; }
+.tray-back { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 10px; background: var(--text); color: #000; border: 0; border-radius: 999px; font: 700 var(--fs-lg)/1 var(--display); letter-spacing: .05em; flex: none; }
 .phead { display: flex; gap: var(--s4); align-items: center; margin-bottom: var(--s4); }
 .phead h1 { margin-bottom: var(--s1); } .phead h1 .tag { vertical-align: 6px; margin-left: var(--s1); }
 .phead img.shot { width: 76px; height: 56px; object-fit: cover; object-position: top; border-radius: var(--r-md); background: var(--panel2); flex: none; }
