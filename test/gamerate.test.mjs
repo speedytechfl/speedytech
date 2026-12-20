@@ -38,3 +38,11 @@ test('no odds means no rating; back-to-back counts against in the NBA', () => {
   assert.ok(r.reasons.some((x) => /back-to-back/.test(x.text) && x.pts === -1));
   assert.equal(r.verdict, 'mixed');
 });
+
+test('basketball earns nothing for being indoors; baseball weather is not about passing', () => {
+  const r = scoreGame('nba', g({ spread: -7.5, total: 224, open: { spread: -7.5, total: 224 } }, { indoor: true }), [{ name: 'A', team: 'GB', status: 'Out', rank: 3 }]);
+  assert.ok(!r.reasons.some((x) => /Indoors/.test(x.text)));
+  assert.equal(r.verdict, 'mixed');
+  const m = scoreGame('mlb', g({ total: 8.5 }, { weather: { text: 'Rain', temp: 60 } }));
+  assert.ok(m.reasons.some((x) => /weather/.test(x.text) && x.pts < 0 && !/passing/.test(x.text)));
+});

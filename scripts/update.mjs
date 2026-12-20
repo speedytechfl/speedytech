@@ -108,8 +108,8 @@ async function main() {
       // Prop lines: DraftKings via ESPN (free) plus, if a key is set, more books via The Odds API.
       const dk = await updateEspnProps(league, r.live.slate, CACHE).catch((e) => { log(`  ! ${league} props: ${e.message}`); return { lines: [], check: null, games: 0, errors: 1 }; });
       const extra = await updateLines(league, r.history, CACHE);
-      const sources = [dk.lines.length ? 'DraftKings (via ESPN)' : null, extra.lines.length ? extra.source : null].filter(Boolean);
-      const lines = { sources, updatedAt: new Date().toISOString(), oddsApi: { enabled: Boolean(process.env.ODDS_API_KEY), updatedAt: extra.updatedAt, remaining: extra.remaining, note: extra.note }, check: dk.check, lines: mergeLines(dk.lines, extra.lines) };
+      const sources = [dk.lines.length ? 'DraftKings (via ESPN)' : null, extra.lines.length ? extra.source : null, (extra.dfs || []).length ? `pick'em apps (${[...new Set(extra.dfs.flatMap((d) => d.apps.map((a) => a.app)))].join(', ')})` : null].filter(Boolean);
+      const lines = { sources, updatedAt: new Date().toISOString(), oddsApi: { enabled: Boolean(process.env.ODDS_API_KEY), updatedAt: extra.updatedAt, remaining: extra.remaining, note: extra.note }, check: dk.check, dfs: extra.dfs || [], lines: mergeLines(dk.lines, extra.lines) };
       if (dk.check) log(`  ${league} DraftKings props: ${dk.games} games, ${dk.lines.length} lines (over/under order check: ${dk.check.agree} agree, ${dk.check.disagree} disagree of ${dk.check.pairs} pairs; errors ${dk.errors})`);
       if (dk.check && dk.check.disagree > Math.max(2, dk.check.agree * 0.05)) log(`  !! ${league}: over/under order check is failing — prices may be on the wrong side`);
       const last = r.history.games.at(-1);

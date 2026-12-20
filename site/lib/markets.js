@@ -129,7 +129,7 @@ const NFL_FAMILY = {
   kick: ['fgm', 'fga', 'xpm', 'kickPts'],
   ball: ['fumLost'],
 };
-const NFL_POS = { QB: ['pass', 'rush', 'ball'], RB: ['rush', 'rec', 'ball'], FB: ['rush', 'rec', 'ball'], WR: ['rec', 'rush', 'ball'], TE: ['rec', 'ball'], K: ['kick'], PK: ['kick'], P: [], LS: [] };
+const NFL_POS = { QB: ['pass', 'rush', 'ball'], RB: ['rush', 'rec', 'ball'], FB: ['rush', 'rec', 'ball'], WR: ['rec', 'rush', 'ball'], TE: ['rec', 'rush', 'ball'], K: ['kick'], PK: ['kick'], P: [], LS: [] };
 const NFL_OFFENSE_LINE = new Set(['OT', 'OG', 'G', 'T', 'C', 'OL']);
 
 /** Stat keys that make sense for this player, or null when every stat of his group does. */

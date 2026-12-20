@@ -29,11 +29,13 @@ export function scoreGame(league, g, inj = [], b2b = []) {
     if (o.total >= c.highTotal) add(1, `High total (${o.total}): good for overs.`);
     else if (o.total <= c.lowTotal) add(0, `Low total (${o.total}): lean unders.`);
   }
-  if (g.indoor === true) add(0.5, 'Indoors: no weather worries.');
+  // Basketball is always indoors, so it earns nothing for it.
+  if (league === 'nba') { /* no weather */ }
+  else if (g.indoor === true) add(0.5, 'Indoors: no weather worries.');
   else if (g.weather && league !== 'nba') {
     const w = g.weather, cold = w.temp !== null && w.temp !== undefined && w.temp <= 25;
     const label = `${w.text || 'Weather'}${w.temp !== null && w.temp !== undefined ? `, ${w.temp}°F` : ''}`;
-    if (BAD_WEATHER.test(w.text || '') || cold) add(-2, `${label}: bad weather hurts passing${league === 'nfl' ? ' and kicking' : ''}. Lean unders on passing.`);
+    if (BAD_WEATHER.test(w.text || '') || cold) add(-2, league === 'nfl' ? `${label}: bad weather hurts passing and kicking. Lean unders on passing.` : `${label}: bad weather can delay or shorten the game and cut a starter's outing short.`);
     else add(0.5, `${label}: weather should not matter.`);
   }
   const shaky = inj.filter((i) => UNSETTLED.test(i.status));
@@ -51,7 +53,7 @@ export function scoreGame(league, g, inj = [], b2b = []) {
       add(-1, `Big line move (${bits.join(', ')}): find out why first.`);
     }
   }
-  for (const t of b2b) add(-1, `${t} played yesterday (second night of a back-to-back): stars may rest.`);
+  for (const t of b2b) add(-1, `${t} plays the night before (second night of a back-to-back): stars may rest.`);
   if (!o) add(0, 'No odds posted yet.');
   const score = out.reduce((s, r) => s + r.pts, 0);
   const worst = Math.min(0, ...out.map((r) => r.pts));
@@ -69,8 +71,10 @@ export function rateGame(h, live, g) {
   const b2b = [];
   if (h.league === 'nba') {
     for (const t of [g.away, g.home]) {
-      const last = h.games[h.teamLast[t]];
-      if (last && Date.parse(g.date) - Date.parse(last.d) < 30 * 3600000 && Date.parse(g.date) > Date.parse(last.d)) b2b.push(t);
+      // The night before may be a finished game in the history or a game still on the slate.
+      const last = h.games[h.teamLast[t]], at = Date.parse(g.date);
+      const before = [last?.d, ...live.slate.filter((x) => x.id !== g.id && (x.home === t || x.away === t)).map((x) => x.date)].filter(Boolean).map((d) => at - Date.parse(d));
+      if (before.some((ms) => ms > 0 && ms < 30 * 3600000)) b2b.push(t);
     }
   }
   return scoreGame(h.league, g, inj, b2b);

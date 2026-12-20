@@ -229,3 +229,5 @@ h2{border-left:4px solid var(--accent);padding-left:8px}
 th{color:var(--gold)}
 .who span{color:var(--muted)}
 .move{color:var(--caution)}
+
+input.theirs{width:74px;text-align:center;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}input.theirs.typed{border-color:var(--gold)}
