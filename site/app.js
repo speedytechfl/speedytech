@@ -13,7 +13,7 @@ const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour:
 const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
-const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'edge', dir: -1, limit: 250 }, breakEven: store.get('breakEven', 0.5425), theirs: store.get('theirs', {}) };
+const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'why', dir: -1, limit: 250 }, breakEven: store.get('breakEven', 0.5425), theirs: store.get('theirs', {}) };
 const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries']];
 
 // ---------- small render helpers ----------
@@ -29,7 +29,7 @@ function rankCell(d, n) {
   const c = q >= 0.8 ? 'g3' : q >= 0.6 ? 'g1' : q <= 0.2 ? 'r3' : q <= 0.4 ? 'r1' : '';
   return `<span class="rank ${c ? `h-${c}` : ''}" data-tip="Allows ${d[0]} per game — ranked ${d[1]} of ${n} (1 = allows the least)">${d[1]}</span>`;
 }
-const leanTag = (r) => `<span class="tag ${r.lean === 'over' ? 'o' : 'u'}">${r.lean === 'over' ? 'OVER' : 'UNDER'}</span>`;
+const leanTag = (r) => (r.why.verdict === 'none' ? '<span class="tag ref" data-tip="The factors do not agree strongly enough to lean either way">NO LEAN</span>' : `<span class="tag ${r.lean === 'over' ? 'o' : 'u'}">${r.lean === 'over' ? 'OVER' : 'UNDER'}</span>`);
 function roleTag(p) {
   if (S.league !== 'nba') return '';
   const s = D.series(S.h, p, 'min');
@@ -61,7 +61,7 @@ async function route() {
     app.innerHTML = '<div class="loading">Loading…</div>';
     try { [S.h, S.live] = await Promise.all([D.loadHistory(league), D.loadLive(league)]); }
     catch (e) { app.innerHTML = `<div class="empty"><h3>${esc(LEAGUES[league].name)} data is not available yet</h3>${esc(e.message)}</div>`; return; }
-    S.board.market = 'all'; S.board.game = 'all';
+    S.board.market = 'all'; S.board.game = 'all'; S.board.q = ''; S.board.side = 'all';
     if (!D.bookRows(S.h, S.live).length) { S.board.source = 'ref'; } else S.board.source = 'book';
   }
   const fn = { props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5]) }[S.view] || viewBoard;
@@ -94,7 +94,7 @@ function stateBanner() {
 }
 
 // ---------- props board ----------
-const SORTS = { player: (r) => r.player.n, line: (r) => r.line, l5: (r) => r.l5.rate, l10: (r) => r.l10.rate, l20: (r) => r.l20.rate, season: (r) => r.season.rate, vs: (r) => r.vsOpp?.rate ?? null, split: (r) => r.split?.rate ?? null, avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
+const SORTS = { player: (r) => r.player.n, line: (r) => r.line, l5: (r) => r.l5.rate, l10: (r) => r.l10.rate, l20: (r) => r.l20.rate, season: (r) => r.season.rate, vs: (r) => r.vsOpp?.rate ?? null, split: (r) => r.split?.rate ?? null, avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, why: (r) => Math.abs(r.why.score), dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
 function viewBoard() {
   const b = S.board, cfg = S.h.cfg;
   if (b.source === 'ref' && b.market === 'all') b.market = cfg.markets[0].key;
@@ -103,7 +103,7 @@ function viewBoard() {
   const have = new Set(rows.map((r) => r.marketKey));
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
   if (b.game !== 'all') rows = rows.filter((r) => r.game?.id === b.game);
-  if (b.side !== 'all') rows = rows.filter((r) => r.lean === b.side);
+  if (b.side !== 'all') rows = rows.filter((r) => r.why.verdict === b.side);
   if (b.q) { const q = b.q.toLowerCase(); rows = rows.filter((r) => r.player.n.toLowerCase().includes(q) || r.player.t.toLowerCase() === q); }
   const key = SORTS[b.sort] || SORTS.edge;
   rows.sort((x, y) => { const a = key(x), c = key(y); if (a === null || a === undefined) return 1; if (c === null || c === undefined) return -1; return typeof a === 'string' ? b.dir * a.localeCompare(c) : b.dir * (a - c); });
@@ -125,6 +125,7 @@ function viewBoard() {
     ${th('player', 'Player', 'sticky')}<th>Prop</th>${th('line', 'Line')}${priced ? `<th class="n" data-tip="Sportsbook price for over / under">O / U</th>${th('implied', 'Mkt', 'n', "The sportsbook's own probability of the over with its margin removed")}` : ''}
     ${th('l5', 'L5', 'c')}${th('l10', 'L10', 'c')}${th('l20', 'L20', 'c')}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c', 'Games against this opponent this season')}${th('split', 'H/A', 'c', 'Only home games if he is home next, only away games if away')}
     ${th('avg', 'L10 avg', 'n', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c')}${th('dvp', 'Opp', 'c', 'How much the opponent allows to this position in this stat. Green = generous, red = stingy.')}
+    ${th('why', 'Reasons', 'c', 'How many independent factors point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top reasons; open the player for all of them.')}
     ${th('edge', 'Edge', 'n', priced ? 'Season hit rate shrunk toward the market probability, minus the market probability. Positive leans over.' : 'Season hit rate shrunk toward 50%, minus 50%. No price is published, so this is a lean, not an expected value.')}
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="small muted" style="text-align:center"><a href="#" id="more" class="over">Show all ${rows.length}</a></p>` : ''}`
     : `<div class="empty"><h3>Nothing to show</h3>${b.source === 'book' ? 'No sportsbook lines are posted for upcoming games right now. Switch to “All players”.' : 'No players match.'}</div>`}`;
@@ -150,6 +151,7 @@ const boardRow = (priced) => (r) => {
   <td class="n">${f1(r.l10.avg)} <span class="${diff >= 0 ? 'over' : 'under'} small">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}</span></td>
   <td class="c">${r.streak.length >= 2 ? `<span class="${r.streak.side}">${r.streak.side === 'over' ? 'O' : 'U'}${r.streak.length}</span>` : '<span class="faint">–</span>'}</td>
   <td class="c">${rankCell(r.dvp, r.dvpTeams)}</td>
+  <td class="c" data-tip="${esc(r.why.list.filter((x) => x.dir).slice(0, 3).map((x) => `${x.dir > 0 ? '▲' : '▼'} ${x.label}: ${x.text}`).join('  •  ') || 'No factor points clearly either way.')}"><span class="over">▲${r.why.pro}</span> <span class="under">▼${r.why.con}</span></td>
   <td class="n"><b class="${r.edge >= 0 ? 'over' : 'under'}">${signed(r.edge)}</b></td></tr>`;
 };
 
@@ -255,13 +257,17 @@ function viewPlayer(group, id, marketKey, lineArg) {
   const market = S.h.marketByKey[marketKey]?.group === group ? S.h.marketByKey[marketKey] : markets[0];
   const all = D.relevantGames(S.h, p, market.key);
   const lines = D.playerLines(S.live, p, market.key), main = lines.find((l) => l.main);
-  const st = (viewPlayer.st ||= { range: 10, split: 'all', vs: false });
+  const st = (viewPlayer.st ||= { range: 10, split: 'all', vs: false, without: null, script: 'all' });
+  const mates = D.keyTeammatesOut(S.h, S.live, p);
+  if (st.pid !== p.id) { st.without = null; st.script = 'all'; st.pid = p.id; }
+  const mateOff = mates.find((t) => t.mate.id === st.without) || null;
   let line = lineArg !== undefined && Number.isFinite(Number(lineArg)) ? Number(lineArg) : main?.line ?? D.referenceLine(all) ?? 0.5;
   const game = D.nextGameFor(S.live, p.t), opp = game ? (game.home === p.t ? game.away : game.home) : null;
-  const filt = (g) => g.filter((x) => (st.split === 'all' || (st.split === 'home') === x.home) && (!st.vs || x.opp === opp));
+  const filt = (g) => g.filter((x) => (st.split === 'all' || (st.split === 'home') === x.home) && (!st.vs || x.opp === opp) && (!mateOff || (x.team === p.t && !mateOff.played.has(x.gi))) && (st.script === 'all' || (st.script === 'blow') === D.isBlowout(S.league, x)));
   const shown = filt(all).slice(0, st.range === 'all' ? 999 : st.range);
   const sum = D.summarize(shown, line), season = D.summarize(all, line);
   const mkt = main && line === main.line ? D.marketProb(main) : null;
+  const why = D.buildRow(S.h, S.live, p, market.key, line, main && line === main.line ? main : null, game)?.why;
   const e = D.estimate(season, mkt);
   const bucket = bucketOf(S.league, group, p.p, p.p === 'SP'), dvp = opp && bucket ? S.h.dvp[opp]?.b?.[bucket]?.[market.key] : null;
   const inj = S.live.injuryById.get(p.id);
@@ -280,6 +286,11 @@ function viewPlayer(group, id, marketKey, lineArg) {
     <div class="seg" id="sp">${['all', 'home', 'away'].map((v) => `<button data-v="${v}" class="${st.split === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div>
     ${opp ? `<span class="chip ${st.vs ? 'on' : ''}" id="vs">vs ${esc(opp)} only</span>` : ''}
   </div>
+  <div class="controls"><span class="small muted">What if:</span>
+    ${mates.map((t) => `<span class="chip ${st.without === t.mate.id ? 'on' : ''}" data-wo="${t.mate.id}" data-tip="Only games ${esc(t.mate.n)} did not play (${esc(t.inj.status)})">Without ${esc(t.mate.n)}</span>`).join('')}
+    ${S.league !== 'mlb' ? `<div class="seg" id="sc">${[['all', 'All games'], ['blow', 'Blowouts only'], ['close', 'Close games only']].map(([v, l]) => `<button data-v="${v}" class="${st.script === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
+    ${mates.length ? '' : '<span class="small faint">no key teammates listed out</span>'}
+  </div>
   <div class="tiles">
     <div class="tile"><label>Over ${line}</label><b class="${sum.rate === null ? '' : sum.rate >= 0.5 ? 'over' : 'under'}">${pct(sum.rate)}</b><small>${sum.hits} of ${sum.hits + sum.misses}${sum.pushes ? ` · ${sum.pushes} push` : ''}</small></div>
     <div class="tile"><label>Average</label><b>${f1(sum.avg)}</b><small>median ${f1(sum.med)}</small></div>
@@ -288,7 +299,10 @@ function viewPlayer(group, id, marketKey, lineArg) {
     <div class="tile" data-tip="Season over rate pulled toward ${mkt ? 'the market probability' : '50%'} by ${D.PRIOR} phantom games, so small samples cannot produce big edges."><label>Estimate</label><b class="${e.edge >= 0 ? 'over' : 'under'}">${pct(e.est)}</b><small>${signed(e.edge)} ${e.edge >= 0 ? 'over' : 'under'} lean</small></div>
     ${dvp ? `<div class="tile"><label>${esc(opp)} allows</label><b>${dvp[0].toFixed(1)}</b><small>rank ${dvp[1]} of ${S.h.dvpTeams} to ${esc(bucket)}</small></div>` : ''}
   </div>
-  <div class="cols"><div class="panel pad">${chart(shown, line, sum.avg)}</div>
+  ${why ? `<div class="panel pad why"><h2>Why ${why.verdict === 'none' ? 'there is no clear lean' : `the ${why.verdict} is the lean`} <span class="tag ${why.verdict === 'over' ? 'o' : why.verdict === 'under' ? 'u' : 'ref'}">${why.pro} for the over · ${why.con} for the under</span></h2>
+    ${why.list.map((x) => `<div class="reason"><span class="dot ${x.dir > 0 ? 'up' : x.dir < 0 ? 'down' : ''}">${x.dir > 0 ? '▲' : x.dir < 0 ? '▼' : '•'}</span><div><b>${esc(x.label)}</b> <span class="small ${x.dir > 0 ? 'over' : x.dir < 0 ? 'under' : 'faint'}">${x.dir > 0 ? 'favors the over' : x.dir < 0 ? 'favors the under' : 'context'}</span><div class="muted">${esc(x.text)}</div></div></div>`).join('')}
+    <p class="small faint" style="margin:8px 0 0">Each reason is weighed separately; small samples are marked and count for less. Use the "What if" buttons above to see only the games that match a situation.</p></div>` : ''}
+  <div class="cols" style="margin-top:12px"><div class="panel pad">${chart(shown, line, sum.avg)}</div>
   <div class="grid">
     <div class="panel pad"><h2>Over ${line} by sample</h2><table class="plain"><tbody>${windows.map(([l, g]) => { const s = D.summarize(g, line); return `<tr><td>${esc(l)}</td><td class="c">${hrCell(s)}</td><td class="n muted">avg ${f1(s.avg)}</td></tr>`; }).join('')}</tbody></table></div>
     ${lines.some((l) => !l.main) ? `<div class="panel pad"><h2>Alternate lines</h2><p class="small muted" style="margin-top:-6px">Break-even is what the price needs; compare it with how often he actually cleared it.</p><table class="plain"><thead><tr><th>Over</th><th class="n">Price</th><th class="n">Break-even</th><th class="c">L10</th><th class="c">Season</th></tr></thead><tbody>${lines.filter((l) => l.books[0].o !== null).map((l) => `<tr class="click" data-l="${l.line}"><td><b>${l.line}</b>${l.main ? ' <span class="tag b">MAIN</span>' : ''}</td><td class="n price">${odds(l.books[0].o)}</td><td class="n">${pct(americanToImplied(l.books[0].o))}</td><td class="c">${hrCell(D.summarize(all.slice(0, 10), l.line))}</td><td class="c">${hrCell(D.summarize(all, l.line))}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -305,6 +319,8 @@ function viewPlayer(group, id, marketKey, lineArg) {
   $('#rg').onclick = (ev) => { const v = ev.target.dataset.v; if (v) { st.range = v === 'all' ? 'all' : Number(v); viewPlayer(group, id, market.key, line); } };
   $('#sp').onclick = (ev) => { if (ev.target.dataset.v) { st.split = ev.target.dataset.v; viewPlayer(group, id, market.key, line); } };
   if ($('#vs')) $('#vs').onclick = () => { st.vs = !st.vs; viewPlayer(group, id, market.key, line); };
+  app.querySelectorAll('[data-wo]').forEach((el) => { el.onclick = () => { st.without = st.without === el.dataset.wo ? null : el.dataset.wo; if (st.without) st.range = 'all'; viewPlayer(group, id, market.key, line); }; });
+  if ($('#sc')) $('#sc').onclick = (ev) => { if (ev.target.dataset.v) { st.script = ev.target.dataset.v; if (st.script !== 'all') st.range = 'all'; viewPlayer(group, id, market.key, line); } };
 }
 function chart(gamesNewestFirst, line, avg) {
   const g = [...gamesNewestFirst].reverse();
@@ -356,6 +372,7 @@ function viewAbout() {
   <li><b>Hit rate</b> = how often the player went over the line in that sample. Pushes are left out.</li>
   <li><b>Mkt</b> = the sportsbook's own probability once its margin is removed. This is the number to beat, and it is usually sharper than any hit rate.</li>
   <li><b>Edge</b> = season hit rate pulled toward the market probability, minus the market probability. It shrinks small samples on purpose.</li>
+  <li><b>Reasons</b> = separate factors weighed for and against the over: season record, recent form, playing time, key teammates out (with his numbers without them), matchup, earlier meetings, home/road, blowout risk from the spread, game total, back-to-backs, weather, the sportsbook's price and line movement. The OVER / UNDER tag appears only when they agree strongly enough.</li>
   <li><b>Opp</b> = how much the opponent allows to that position. <b>MIN ▲▼</b> = his minutes have changed, so old games mislead.</li></ul>
   <h2>What it cannot do</h2><ul>
   <li>No tool makes betting profitable by itself. Books price injuries and role changes faster than a hit rate reflects them; a "90% over" with a heavily juiced price is usually the market knowing something.</li>

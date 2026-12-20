@@ -55,7 +55,7 @@ export function series(h, player, marketKey) {
     const game = h.games[row[0]];
     const home = row[1] === 1;
     const stats = row.slice(3);
-    out.push({ v: marketValue(market, grp.idx, stats), game, home, started: row[2] === 1, team: home ? game.h : game.a, opp: home ? game.a : game.h, stats });
+    out.push({ v: marketValue(market, grp.idx, stats), gi: row[0], game, home, started: row[2] === 1, team: home ? game.h : game.a, opp: home ? game.a : game.h, stats });
   }
   player._series[marketKey] = out;
   return out;
@@ -116,7 +116,7 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
   const e = estimate(season, mkt);
   const bucket = bucketOf(h.league, player.group, player.p, player.p === 'SP');
   const dvp = opp && bucket ? h.dvp[opp]?.b?.[bucket]?.[marketKey] || null : null;
-  return {
+  const row = {
     player, marketKey, market: h.marketByKey[marketKey], line, lineRec, game, opp, isHome,
     l5: win(5), l10: win(10), l20: win(20), season, vsOpp, split,
     streak: currentStreak(games.map((x) => x.v), line),
@@ -125,6 +125,9 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
     injury: live.injuryById.get(player.id) || null,
     teamGamesMissed: missedRecently(h, player),
   };
+  row.why = factors(h, live, row, games);
+  if (row.why.verdict !== 'none') row.lean = row.why.verdict;
+  return row;
 }
 
 /** How many of the team's last 5 games the player did not appear in. */
@@ -192,4 +195,145 @@ export function searchPlayers(h, q, limit = 12) {
   const out = [];
   for (const [g, map] of Object.entries(h.players)) for (const p of map.values()) if (p.n.toLowerCase().includes(needle)) out.push(p);
   return out.sort((a, b) => b.g.length - a.g.length).slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
+// "Why" engine: independent reasons for or against the over, each with its
+// own evidence. dir: +1 supports the over, -1 the under, 0 is context only.
+// ---------------------------------------------------------------------------
+const BLOWOUT = { nba: { spread: 10.5, margin: 15 }, nfl: { spread: 9.5, margin: 14 } };
+const OUT_RE = /out|reserve|suspen|doubtful|injured list|-day/i;
+const PASSING = new Set(['passYds', 'passTD', 'passCmp', 'passAtt', 'recYds', 'rec', 'targets', 'recLong']);
+const RUSHING = new Set(['rushYds', 'rushAtt', 'rushLong']);
+const avgOf = (games) => mean(games.map((x) => x.v));
+const rel = (a, b) => (b ? (a - b) / b : 0);
+const one = (v) => (v === null ? '–' : v.toFixed(1));
+
+/** Teammates listed as out who normally carry a real share of the offense. */
+export function keyTeammatesOut(h, live, player) {
+  const out = [];
+  for (const inj of live.injuries) {
+    if (inj.team !== player.t || !inj.id || inj.id === player.id || !OUT_RE.test(inj.status)) continue;
+    const mate = h.players[player.group]?.get(inj.id);
+    if (!mate || mate.g.length < 3) continue;
+    const idx = h.groups[player.group].idx;
+    const load = (k) => mean(mate.g.map((r) => r[3 + idx[k]]));
+    const weight = h.league === 'nba' ? load('min') : h.league === 'nfl' ? load('passAtt') + load('rushAtt') + load('targets') : 0;
+    if (h.league === 'nba' ? weight < 20 : weight < 5) continue;
+    out.push({ inj, mate, weight, played: new Set(mate.g.map((r) => r[0])) });
+  }
+  return out.sort((a, b) => b.weight - a.weight).slice(0, 3);
+}
+
+/** This player's games with and without a given teammate (same team only). */
+export function withWithout(games, player, mate) {
+  const same = games.filter((x) => x.team === player.t);
+  return { without: same.filter((x) => !mate.played.has(h_index(x))), with: same.filter((x) => mate.played.has(h_index(x))) };
+}
+const h_index = (x) => x.gi;
+
+export const isBlowout = (league, x) => BLOWOUT[league] && Math.abs(x.game.hs - x.game.as) >= BLOWOUT[league].margin;
+
+export function factors(h, live, row, games) {
+  const f = [];
+  const add = (key, label, dir, weight, text) => f.push({ key, label, dir, weight, text });
+  const { player, line, game, opp, market, marketKey } = row;
+  const stat = market.label.toLowerCase();
+  const seasonAvg = row.season.avg;
+
+  // 1. Season-long record against this exact line.
+  const sg = row.season.hits + row.season.misses;
+  if (sg >= 8 && row.season.rate !== null) {
+    const d = row.season.rate >= 0.6 ? 1 : row.season.rate <= 0.4 ? -1 : 0;
+    add('season', 'Season record', d, 1.5, `Over ${line} in ${row.season.hits} of ${sg} games this season (${Math.round(row.season.rate * 100)}%), averaging ${one(seasonAvg)}.`);
+  }
+  // 2. Recent form versus his own season norm.
+  if (games.length >= 8) {
+    const l5 = avgOf(games.slice(0, 5)), r = rel(l5, seasonAvg);
+    add('form', 'Recent form', r >= 0.1 ? 1 : r <= -0.1 ? -1 : 0, 1, `Last 5 average ${one(l5)} vs ${one(seasonAvg)} for the season (${r >= 0 ? '+' : ''}${Math.round(r * 100)}%). Over in ${row.l5.hits} of ${row.l5.hits + row.l5.misses} of those.`);
+  }
+  // 3. Minutes / role (NBA).
+  if (h.league === 'nba' && marketKey !== 'min') {
+    const mins = series(h, player, 'min');
+    if (mins.length >= 8) {
+      const a = avgOf(mins.slice(0, 5)), b = avgOf(mins), r = rel(a, b);
+      if (Math.abs(a - b) >= 3 && Math.abs(r) >= 0.12) add('role', 'Playing time', r > 0 ? 1 : -1, 1.5, `Minutes are ${r > 0 ? 'up' : 'down'}: ${one(a)} over the last 5 vs ${one(b)} on the season. ${r > 0 ? 'A bigger role makes older, lower games less relevant.' : 'A smaller role makes older, higher games less relevant.'}`);
+    }
+  }
+  // 4. Teammates out: how he has actually done without them.
+  for (const t of keyTeammatesOut(h, live, player)) {
+    const split = withWithout(games, player, t);
+    const n0 = split.without.length, a0 = avgOf(split.without), a1 = avgOf(split.with);
+    if (n0 >= 2 && a1 !== null) {
+      const r = rel(a0, a1), hr = hitRate(split.without.map((x) => x.v), line);
+      add(`out:${t.mate.id}`, `${t.mate.n} is ${t.inj.status.toLowerCase()}`, n0 >= 3 && r >= 0.08 ? 1 : n0 >= 3 && r <= -0.08 ? -1 : 0, 2,
+        `In ${n0} games without ${t.mate.n} he averages ${one(a0)} ${stat} vs ${one(a1)} with him, and went over ${line} in ${hr.hits} of ${hr.hits + hr.misses}.${n0 < 3 ? ' Too few games to lean on.' : ''}`);
+    } else {
+      add(`out:${t.mate.id}`, `${t.mate.n} is ${t.inj.status.toLowerCase()}`, 0, 0, `${t.mate.n} has played every game he has this season, so there is no "without him" sample yet. Expect his ${h.league === 'nba' ? `${one(t.weight)} minutes` : 'touches'} to be spread around.`);
+    }
+  }
+  // 5. Opponent matchup.
+  if (row.dvp && opp) {
+    const q = (row.dvp[1] - 1) / Math.max(1, row.dvpTeams - 1);
+    add('matchup', `Matchup vs ${opp}`, q >= 0.75 ? 1 : q <= 0.25 ? -1 : 0, 1.5, `${opp} allows ${row.dvp[0]} ${stat} per game to ${h.cfg.dvp.bucketLabels[row.bucket].toLowerCase()} — ranked ${row.dvp[1]} of ${row.dvpTeams} (1 = stingiest).`);
+  }
+  // 6. History against this opponent.
+  if (row.vsOpp && row.vsOpp.hits + row.vsOpp.misses >= 2) {
+    const n = row.vsOpp.hits + row.vsOpp.misses;
+    add('h2h', `Earlier games vs ${opp}`, n >= 3 ? (row.vsOpp.rate >= 0.67 ? 1 : row.vsOpp.rate <= 0.33 ? -1 : 0) : 0, 0.5, `Over ${line} in ${row.vsOpp.hits} of ${n} meetings this season, averaging ${one(row.vsOpp.avg)}.`);
+  }
+  // 7. Home / road.
+  if (row.split && row.split.hits + row.split.misses >= 5 && row.season.rate !== null) {
+    const d = row.split.rate - row.season.rate;
+    add('venue', row.isHome ? 'At home' : 'On the road', d >= 0.12 ? 1 : d <= -0.12 ? -1 : 0, 0.75, `${row.isHome ? 'Home' : 'Road'} games: over in ${row.split.hits} of ${row.split.hits + row.split.misses}, averaging ${one(row.split.avg)} (season ${one(seasonAvg)}).`);
+  }
+  // 8. Blowout risk from the spread, with his own record in lopsided games.
+  const B = BLOWOUT[h.league], o = game?.odds;
+  if (B && o && o.spread !== null && Math.abs(o.spread) >= B.spread) {
+    const fav = o.spread < 0 ? game.home : game.away, onFav = player.t === fav;
+    const lop = games.filter((x) => isBlowout(h.league, x)), close = games.filter((x) => !isBlowout(h.league, x));
+    const a = avgOf(lop), b = avgOf(close);
+    let dir = lop.length >= 3 && b ? (rel(a, b) <= -0.08 ? -1 : rel(a, b) >= 0.08 ? 1 : 0) : 0;
+    let script = '';
+    if (h.league === 'nba') script = onFav ? 'If it gets out of hand, starters on the favorite often sit the fourth quarter.' : 'If it gets out of hand, starters can be pulled early and bench players get the late minutes.';
+    else {
+      script = onFav ? 'Teams playing with a big lead run more and throw less late.' : 'Teams trailing big throw more and abandon the run.';
+      if (lop.length < 3) dir = (onFav && RUSHING.has(marketKey)) || (!onFav && PASSING.has(marketKey)) ? 1 : (onFav && PASSING.has(marketKey)) || (!onFav && RUSHING.has(marketKey)) ? -1 : 0;
+    }
+    add('blowout', 'Blowout risk', dir, 1, `${fav} is favored by ${Math.abs(o.spread)}. ${script}${lop.length ? ` In ${lop.length} games decided by ${B.margin}+ he averaged ${one(a)} vs ${one(b)} in closer games.` : ''}`);
+  }
+  // 9. Expected scoring environment from the game total.
+  if (o && o.total && h.league !== 'mlb') {
+    const lg = (h._avgTotal ??= mean(h.games.map((g) => g.hs + g.as)));
+    const r = rel(o.total, lg);
+    if (Math.abs(r) >= 0.04) add('total', 'Game total', r > 0 ? 1 : -1, 0.75, `The total is ${o.total}, ${r > 0 ? 'above' : 'below'} the league average of ${one(lg)} — the market expects ${r > 0 ? 'more' : 'less'} scoring than usual.`);
+  }
+  // 10. Rest (NBA back-to-back).
+  if (h.league === 'nba' && game) {
+    let last = null;
+    for (let i = h.games.length - 1; i >= 0; i--) if (h.games[i].h === player.t || h.games[i].a === player.t) { last = h.games[i]; break; }
+    if (last && Date.parse(game.date) - Date.parse(last.d) < 30 * 3600000) add('rest', 'Back-to-back', -1, 0.5, `${player.t} also played the night before. Tired legs and managed minutes are more common on the second night.`);
+  }
+  // 11. Weather (NFL, outdoors).
+  if (h.league === 'nfl' && game?.weather && game.indoor !== true) {
+    const bad = /rain|snow|storm|wind|shower|sleet/i.test(game.weather.text || '') || (game.weather.temp !== null && game.weather.temp <= 25);
+    if (bad) add('weather', 'Weather', PASSING.has(marketKey) ? -1 : RUSHING.has(marketKey) ? 1 : 0, 0.75, `Forecast: ${game.weather.text}${game.weather.temp !== null ? `, ${game.weather.temp}°F` : ''}. Bad weather usually trims passing and leans teams toward the run.`);
+  }
+  // 12. What the sportsbook itself is saying.
+  if (row.mkt) {
+    const p = row.mkt.over;
+    add('market', 'Sportsbook price', p >= 0.54 ? 1 : p <= 0.46 ? -1 : 0, 1.5, `Priced ${row.mkt.o > 0 ? '+' : ''}${row.mkt.o} over / ${row.mkt.u > 0 ? '+' : ''}${row.mkt.u} under: the book's own estimate is ${Math.round(p * 100)}% over once its margin is removed.${Math.abs(p - 0.5) >= 0.04 ? ' A shaded price usually reflects news the history has not caught up with.' : ''}`);
+  }
+  const open = row.lineRec?.open;
+  if (open && open.line !== null && open.line !== line) add('move', 'Line movement', line > open.line ? 1 : -1, 0.75, `Opened at ${open.line}, now ${line}. The line moved ${line > open.line ? 'up, so money came in on the over' : 'down, so money came in on the under'} — and the number is now ${line > open.line ? 'harder' : 'easier'} to clear.`);
+  // 13. His own health.
+  if (row.injury) add('self', `Listed ${row.injury.status.toLowerCase()}`, 0, 0, `${row.injury.note} Confirm he is playing — and not limited — before betting.`);
+
+  // Several absences usually describe the same situation (e.g. a backup now starting),
+  // so only the strongest one counts at full weight.
+  let firstOut = true;
+  for (const x of f.filter((y) => y.key.startsWith('out:') && y.dir).sort((a, b) => b.weight - a.weight)) { if (!firstOut) x.weight = 0.25; firstOut = false; }
+  const score = f.reduce((s, x) => s + x.dir * x.weight, 0);
+  const pro = f.filter((x) => x.dir > 0).length, con = f.filter((x) => x.dir < 0).length;
+  return { list: f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight), score, pro, con, verdict: score >= 1.5 ? 'over' : score <= -1.5 ? 'under' : 'none' };
 }

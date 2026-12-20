@@ -122,3 +122,7 @@ tbody tr:hover td.sticky { background: var(--panel2); }
 
 a.over { color: #fff; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .banner { background: #140000; border-color: var(--accent); }
+
+.why h2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.reason { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.reason .dot { width: 18px; flex: none; text-align: center; color: var(--faint); } .reason .dot.up { color: var(--over); } .reason .dot.down { color: var(--under); }
