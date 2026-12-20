@@ -128,7 +128,9 @@ const SORTS = { pop: (r) => (r.star ? -r.star : null), player: (r) => r.player.n
 function viewBoard() {
   const b = S.board, cfg = S.h.cfg;
   if (b.source === 'ref' && b.market === 'all') b.market = cfg.markets[0].key;
-  let rows = b.source === 'book' ? D.bookRows(S.h, S.live) : D.referenceRows(S.h, S.live, b.market);
+  const appsNow = D.dfsApps(S.live), appName = appsNow.includes(S.app) ? S.app : appsNow[0];
+  if (b.source === 'app' && !appName) b.source = 'book';
+  let rows = b.source === 'app' ? D.appRows(S.h, S.live, appName) : b.source === 'book' ? D.bookRows(S.h, S.live) : D.referenceRows(S.h, S.live, b.market);
   const games = [...new Map(rows.filter((r) => r.game).map((r) => [r.game.id, r.game])).values()].sort((x, y) => x.date.localeCompare(y.date));
   const have = new Set(rows.map((r) => r.marketKey));
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
@@ -142,7 +144,7 @@ function viewBoard() {
   if (b.strong) rows = rows.filter((r) => r.rec.rate !== null && r.rec.hits + r.rec.misses >= 5 && (r.rec.rate >= 0.65 || r.rec.rate <= 0.35));
   if (b.healthy) rows = rows.filter((r) => !r.injury);
   const stars = S.pop === 'stars';
-  if (stars && b.market !== 'all' && !D.isOffenseMarket(S.league, b.market)) b.market = b.source === 'book' ? 'all' : cfg.markets[0].key;
+  if (stars && b.market !== 'all' && !D.isOffenseMarket(S.league, b.market)) b.market = b.source !== 'ref' ? 'all' : cfg.markets[0].key;
   if (stars && !b.q) rows = rows.filter((r) => D.isStarRow(S.h, r));
   if (b.q) { const q = b.q.toLowerCase(); rows = rows.filter((r) => r.player.n.toLowerCase().includes(q) || r.player.t.toLowerCase() === q); }
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
@@ -160,15 +162,15 @@ function viewBoard() {
   const top = b.q ? { rows: [] } : D.topPlays(rows);
   const phone = PHONE.matches;
   const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? 'sorted' : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${label}${b.sort === k ? (b.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
-  const mk = (b.source === 'book' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
+  const mk = (b.source !== 'ref' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} props board</h1>
   <p class="sub"><b class="over">Green</b> = over is hitting. <b class="under">Red</b> = under is hitting. Tap a player to see why.${b.source === 'book' ? '' : ' Lines marked REF are estimates, not sportsbook lines.'}<span class="detail"> ${stars ? `Showing the top ${D.STAR_COUNT[S.league]} offensive players, biggest names first. ` : ''}Overs are listed first, unders last. ${b.source === 'book' ? `Lines: ${esc((S.live.lines.sources || []).join(' + ') || 'none')}.` : ''}</span></p>
   ${top.rows.length ? `<div class="topplays"><div class="tp-head"><b>Top plays</b> <span class="muted small">${top.staked ? 'best bets right now' : 'strongest leans right now'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.bet?.units ? r.bet.side : r.why.verdict; const reason = r.why.list.find((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0); return `<a class="tp" href="${playerHref(r.player, r.marketKey, r.line)}"><div class="tp-top"><b>${esc(r.player.n)}</b>${r.bet?.units ? `<span class="tag o">${r.bet.units}u</span>` : ''}</div><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div><div class="tp-pick"><span class="tag ${side === 'over' ? 'o' : 'u'}">${side.toUpperCase()}</span> <b>${r.line}</b> ${esc(r.market.label)}${r.bet?.units ? ` <span class="price muted">${odds(r.bet.price)}</span>` : ''}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(reason.text) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     ${popSeg()}
-    <div class="seg" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}">Sportsbook lines</button><button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}">All players</button></div>
-    <select id="mkt">${b.source === 'book' ? '<option value="all">All markets</option>' : ''}${mk.map((m) => `<option value="${m.key}" ${b.market === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
+    <div class="seg" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}">Sportsbook lines</button>${appName ? `<button data-v="app" class="${b.source === 'app' ? 'on' : ''}" data-tip="Hit rates, charts and picks measured against ${esc(appName)}'s own lines. Change the app on the Pick'em edge page.">${esc(appName)} lines</button>` : ''}<button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}">All players</button></div>
+    <select id="mkt">${b.source !== 'ref' ? '<option value="all">All markets</option>' : ''}${mk.map((m) => `<option value="${m.key}" ${b.market === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
     <select id="gm"><option value="all">All games</option>${slates.length ? `<optgroup label="Kickoff windows">${slates.map(([d, n]) => `<option value="slate:${d}" ${b.game === `slate:${d}` ? 'selected' : ''}>${esc(when(d))} slate · ${n} games</option>`).join('')}</optgroup><optgroup label="Single games">` : ''}${games.map((g) => `<option value="${g.id}" ${b.game === g.id ? 'selected' : ''}>${g.away} @ ${g.home} · ${esc(when(g.date))}</option>`).join('')}${slates.length ? '</optgroup>' : ''}</select>
     <div class="seg" id="side">${[['all', 'Both'], ['over', 'Overs'], ['under', 'Unders']].map(([v, l]) => `<button data-v="${v}" class="${b.side === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input type="text" id="bq" placeholder="Filter player / team" value="${esc(b.q)}" style="width:170px">
@@ -190,7 +192,7 @@ function viewBoard() {
     ${th('edge', 'Record edge', 'n detail', priced ? 'From his season record alone: the season hit rate pulled toward the market probability, minus the market probability. The OVER / UNDER tag weighs every reason, so the two can differ.' : 'From his season record alone: the season hit rate pulled toward 50%, minus 50%. No price is published, so this is not an expected value. The OVER / UNDER tag weighs every reason, so the two can differ.')}
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced, showL20, win, sparkN)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="small muted" style="text-align:center"><a href="#" id="more" class="over">Show all ${rows.length}</a></p>` : ''}`
     : `<div class="empty"><h3>Nothing to show</h3>${b.source === 'book' ? 'No sportsbook lines are posted for upcoming games right now. Switch to “All players”.' : 'No players match.'}</div>`}`;
-  $('#src').onclick = (e) => { const v = e.target.dataset.v; if (v) { b.source = v; b.market = v === 'book' ? 'all' : cfg.markets[0].key; b.limit = 250; viewBoard(); } };
+  $('#src').onclick = (e) => { const v = e.target.dataset.v; if (v) { b.source = v; b.market = v !== 'ref' ? 'all' : cfg.markets[0].key; b.limit = 250; viewBoard(); } };
   bindPop(viewBoard);
   $('#side').onclick = (e) => { if (e.target.dataset.v) { b.side = e.target.dataset.v; viewBoard(); } };
   $('#mkt').onchange = (e) => { b.market = e.target.value; viewBoard(); };
@@ -249,7 +251,7 @@ const boardRow = (priced, showL20, win, sparkN) => (r, i) => {
   <td class="c"><button class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></td>
   <td class="c">${r.star ? `<span class="${r.star <= 25 ? 'star' : 'faint'}">${r.star}</span>` : '<span class="faint">–</span>'}</td>
   <td>${esc(r.market.label)} ${leanTag(r)}</td>
-  <td class="n"><b>${r.line}</b>${r.reference ? ' <span class="tag ref">REF</span>' : ''}${moved}</td>
+  <td class="n"><b>${r.line}</b>${r.reference ? ' <span class="tag ref">REF</span>' : ''}${r.app ? `<div class="move" data-tip="${esc(r.app)} line. Sportsbook line: ${r.bookLine ?? 'none posted'}.">${r.bookLine === null ? 'no book line' : r.bookLine === r.line ? 'same as book' : `book ${r.bookLine}`}</div>` : moved}</td>
   ${priced ? `<td class="n price detail">${b ? `${odds(b.o)} / ${odds(b.u)}` : '–'}</td><td class="n detail">${r.mkt ? pct(r.mkt.over) : '–'}</td>` : ''}
   <td class="c">${spark(r.player, r.marketKey, r.line, sparkN)}</td><td class="c detail">${winCell(r.l5, r, 5)}</td><td class="c simple-only">${{ l5: () => winCell(r.l5, r, 5), l10: () => winCell(r.l10, r, 10), l20: () => winCell(r.l20, r, 20), season: () => hrCell(r.season), vs: () => hrCell(r.vsOpp), split: () => hrCell(r.split) }[win]()}</td><td class="c detail">${winCell(r.l10, r, 10)}</td>${showL20 ? `<td class="c detail">${winCell(r.l20, r, 20)}</td>` : ''}<td class="c">${hrCell(r.season)}</td><td class="c detail">${hrCell(r.vsOpp)}</td><td class="c detail">${hrCell(r.split)}</td>
   <td class="n detail">${f1(r.l10.avg)} <span class="${diff >= 0 ? 'over' : 'under'} small">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}</span></td>
@@ -504,7 +506,7 @@ function viewInjuries() {
   }
   for (const l of byTeam.values()) l.sort((a, b) => a.sev - b.sev || (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(b.date).localeCompare(String(a.date)));
   const one = (i) => {
-    const part = (String(i.note).match(/\(([^)]{2,30})\)/) || [])[1];
+    const part = (String(i.note).match(/\(([^)\d]{2,30})\)/) || [])[1];
     const name = i.p ? `<a href="${playerHref(i.p, S.h.cfg.markets.find((m) => m.group === i.p.group).key)}"><b>${esc(i.name)}</b></a>` : `<b>${esc(i.name)}</b>`;
     return `<div class="inj s${i.sev}"><div class="inj-top"><span>${name} <span class="muted small">${esc(i.pos || '')}</span>${i.rank && i.rank <= D.STAR_COUNT[S.league] ? ` <span class="star" data-tip="Popularity rank among offensive players">${i.rank}</span>` : ''}</span><span class="tag ${i.sev === 0 || i.sev === 3 ? 'u' : 'w'}">${esc(i.status)}</span></div>
     <div class="small muted">${part ? `<b class="inj-part">${esc(part)}</b> · ` : ''}${i.date ? `updated ${esc(day(i.date))}` : ''}</div>${String(i.note).length > 24 ? `<div class="small inj-note detail">${esc(i.note)}</div>` : ''}</div>`;
@@ -581,7 +583,7 @@ function viewPlayer(group, id, marketKey, lineArg) {
   <div class="chips" style="margin-bottom:12px">${markets.map((m) => `<span class="chip ${m.key === market.key ? 'on' : ''}" data-m="${m.key}">${esc(m.label)}</span>`).join('')}</div>
   <div class="controls">
     <label>Line <span class="stepper"><button id="dn" aria-label="Lower line">−</button><input id="ln" type="number" step="0.5" value="${line}"><button id="up" aria-label="Raise line">+</button></span></label>
-    ${main ? `<span class="chip ${line === main.line ? 'on' : ''}" data-l="${main.line}" data-tip="Sportsbook line">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? ` · ${odds(main.books[0].o)}/${odds(main.books[0].u)}` : ''}</span>${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `<span class="small muted">opened ${main.open.line}</span>` : ''}` : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is his last-10 average.">REFERENCE LINE</span>'}
+    ${main ? `<span class="chip ${line === main.line ? 'on' : ''}" data-l="${main.line}" data-tip="Sportsbook line">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? ` · ${odds(main.books[0].o)}/${odds(main.books[0].u)}` : ''}</span>${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `<span class="small muted">opened ${main.open.line}</span>` : ''}` : ''}${D.appLinesFor(S.live, p, market.key, main ? main.line : null).map((a) => `<span class="chip app ${line === a.line ? 'on' : ''}" data-l="${a.line}" data-tip="${esc(a.app)}'s line. Tap to measure the chart and every hit rate against it.">${esc(a.app.replace('DraftKings ', ''))} ${a.line}</span>`).join('')}${main ? '' : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is his last-10 average.">REFERENCE LINE</span>'}
     <div class="seg" id="rg">${[5, 10, 20, 'all'].map((v) => `<button data-v="${v}" class="${String(st.range) === String(v) ? 'on' : ''}">${v === 'all' ? 'Season' : `L${v}`}</button>`).join('')}</div>
     <div class="seg" id="sp">${['all', 'home', 'away'].map((v) => `<button data-v="${v}" class="${st.split === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div>
     ${opp ? `<span class="chip ${st.vs ? 'on' : ''}" id="vs">vs ${esc(opp)} only</span>` : ''}
@@ -594,7 +596,7 @@ function viewPlayer(group, id, marketKey, lineArg) {
     ${S.league !== 'mlb' ? `<div class="seg" id="sc">${[['all', 'All games'], ['blow', 'Blowouts only'], ['close', 'Close games only']].map(([v, l]) => `<button data-v="${v}" class="${st.script === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
     ${mates.length ? '' : '<span class="small faint">no key teammates listed out</span>'}
   </div>
-  ${why ? `<div class="bottomline bl-${why.verdict}"><b>${why.verdict === 'none' ? 'No clear pick' : `${why.verdict.toUpperCase()} ${line} ${esc(market.label)}`}</b><span>${why.verdict === 'none' ? `${why.pro} reason${why.pro === 1 ? '' : 's'} for the over, ${why.con} for the under. Skip it or wait for news.` : `${why.verdict === 'over' ? why.pro : why.con} reason${(why.verdict === 'over' ? why.pro : why.con) === 1 ? '' : 's'} for, ${why.verdict === 'over' ? why.con : why.pro} against. ${esc(((x) => (x ? gist(x) : ''))(why.list.filter((x) => x.weight > 0 && x.dir === (why.verdict === 'over' ? 1 : -1)).sort((a, b) => b.weight - a.weight)[0]))}`}${rowNow?.bet ? (rowNow.bet.units ? ` <b class="over">Suggested: ${rowNow.bet.units}u ${rowNow.bet.side}.</b>` : ` <b>No bet suggested:</b> ${esc(rowNow.bet.stop || 'the edge is too small')}.`) : ''}</span></div>` : ''}
+  ${why ? `<div class="bottomline bl-${why.verdict}"><b>${why.verdict === 'none' ? 'No clear pick' : `${why.verdict.toUpperCase()} ${line} ${esc(market.label)}`}</b><span>${why.verdict === 'none' ? `${why.pro} reason${why.pro === 1 ? '' : 's'} for the over, ${why.con} for the under. Skip it or wait for news.` : `${why.verdict === 'over' ? why.pro : why.con} reason${(why.verdict === 'over' ? why.pro : why.con) === 1 ? '' : 's'} for, ${why.verdict === 'over' ? why.con : why.pro} against. ${esc(((x) => (x ? gist(x) : ''))(why.list.filter((x) => x.weight > 0 && x.dir === (why.verdict === 'over' ? 1 : -1)).sort((a, b) => b.weight - a.weight)[0]))}`}${why.verdict !== 'none' && rowNow.rec.hits + rowNow.rec.misses < 8 ? ` <b style="color:var(--caution)">Small sample: only ${rowNow.rec.hits + rowNow.rec.misses} game${rowNow.rec.hits + rowNow.rec.misses === 1 ? '' : 's'} to go on.</b>` : ''}${rowNow?.bet ? (rowNow.bet.units ? ` <b class="over">Suggested: ${rowNow.bet.units}u ${rowNow.bet.side}.</b>` : ` <b>No bet suggested:</b> ${esc(rowNow.bet.stop || 'the edge is too small')}.`) : ''}</span></div>` : ''}
   <div class="tiles">
     ${why ? `<div class="tile${tone(why.verdict === 'over' ? 1 : why.verdict === 'under' ? -1 : 0)}" data-tip="The one lean for this prop: every reason below weighed together. It is the same lean the board shows."><label>Lean</label><b class="${why.verdict === 'none' ? '' : why.verdict}">${why.verdict === 'none' ? 'No lean' : why.verdict.toUpperCase()}</b><small>▲${why.pro} for the over · ▼${why.con} for the under</small></div>` : ''}
     <div class="tile${tone(sum.rate === null ? 0 : sum.rate >= 0.55 ? 1 : sum.rate <= 0.45 ? -1 : 0)}"><label>Over ${line}</label><b class="${sum.rate === null ? '' : sum.rate >= 0.5 ? 'over' : 'under'}">${pct(sum.rate)}</b><small>${sum.hits} of ${sum.hits + sum.misses}${sum.pushes ? ` · ${sum.pushes} push` : ''}</small></div>

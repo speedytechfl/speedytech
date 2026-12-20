@@ -223,6 +223,41 @@ export function bookRows(h, live) {
   return rows;
 }
 
+// ---------- pick'em app lines (PrizePicks, Underdog, ...) ----------
+const nearest = (list, to) => list.reduce((best, v) => (Math.abs(v - to) < Math.abs(best - to) ? v : best), list[0]);
+function dfsIndex(live) {
+  if (!live._dfs) live._dfs = new Map((live.lines?.dfs || []).map((d) => [`${d.g}:${d.pid}:${d.m}`, d]));
+  return live._dfs;
+}
+/** Names of the pick'em apps with lines loaded, PrizePicks first. */
+export function dfsApps(live) {
+  const set = new Set((live.lines?.dfs || []).flatMap((d) => d.apps.map((a) => a.app)));
+  return [...set].sort((a, b) => (b === 'PrizePicks') - (a === 'PrizePicks') || a.localeCompare(b));
+}
+/** Each app's line for one player and stat: [{ app, line }]. With several lines, the one nearest `near`. */
+export function appLinesFor(live, player, marketKey, near = null) {
+  const d = dfsIndex(live).get(`${player.group}:${player.id}:${marketKey}`);
+  if (!d || Date.parse(d.start) <= Date.now()) return [];
+  return d.apps.map((a) => ({ app: a.app, line: near === null ? a.lines[Math.floor((a.lines.length - 1) / 2)] : nearest(a.lines, near) }));
+}
+/** Board rows built on one pick'em app's lines instead of the sportsbook's. */
+export function appRows(h, live, app) {
+  const rows = [], now = Date.now();
+  for (const d of live.lines?.dfs || []) {
+    if (Date.parse(d.start) <= now) continue;
+    const a = d.apps.find((x) => x.app === app);
+    const player = h.players[d.g]?.get(d.pid);
+    if (!a || !player || !h.marketByKey[d.m]) continue;
+    const book = (live.linesByPlayer.get(`${d.g}:${d.pid}`) || []).find((l) => l.m === d.m && l.main && !l.live) || null;
+    const line = book ? nearest(a.lines, book.line) : a.lines[Math.floor((a.lines.length - 1) / 2)];
+    const game = (book && live.gameById.get(book.gid)) || nextGameFor(live, player.t);
+    // The sportsbook's price only describes the sportsbook's own line.
+    const row = buildRow(h, live, player, d.m, line, book && book.line === line ? book : null, game);
+    if (row) { row.app = app; row.bookLine = book ? book.line : null; rows.push(row); }
+  }
+  return rows;
+}
+
 /** Reference line when no book line exists: last-10 average, snapped to x.5. */
 export function referenceLine(games) {
   const avg = mean(games.slice(0, 10).map((x) => x.v));

@@ -240,3 +240,9 @@ input.theirs{width:74px;text-align:center;background:var(--bg);color:var(--text)
 .tile.good{background:var(--g1);border-color:rgba(34,197,94,.5)}.tile.good b,.tile.good small{color:var(--over)}
 .tile.bad{background:var(--r1);border-color:rgba(255,59,48,.5)}.tile.bad b,.tile.bad small{color:var(--under)}
 .tile.good,.tile.bad{border-top-width:3px}.tile.good{border-top-color:var(--over)!important}.tile.bad{border-top-color:var(--under)!important}
+/* phones: keep the Simple / Detailed switch on screen instead of at the far end of the scrolling tab strip */
+@media (max-width:700px){.views .seg.mode{position:sticky;right:0;z-index:2;background:var(--bg);box-shadow:-12px 0 10px var(--bg);font-size:12px}.views .seg.mode button{padding:5px 8px}}
+/* red means under / bad only: a plain link is not red */
+.game a.more{color:var(--text);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
+
+.chip.app{border-color:var(--gold);color:var(--gold)}.chip.app.on{background:var(--gold);color:#000;border-color:var(--gold)}
