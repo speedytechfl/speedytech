@@ -208,3 +208,24 @@ body:not(.simple) .simple-only{display:none!important}
 .prose{overflow-wrap:anywhere}.prose table{display:block;overflow-x:auto;max-width:100%}.prose pre,.prose code{white-space:pre-wrap;word-break:break-word}
 
 .thsel{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 6px;font:inherit;font-weight:700;text-transform:none;cursor:pointer}
+
+/* more colour so different kinds of information are easy to tell apart.
+   Green / red stay reserved for over / under. */
+:root{--home:#4da3ff;--away:#c084fc;--money:#22d3ee;--gold:#facc15;--caution:#f5b301}
+.ha{white-space:nowrap}.ha.h{color:var(--home)}.ha.a{color:var(--away)}
+.ha i{font-style:normal;font-size:9.5px;font-weight:800;letter-spacing:.05em;padding:1px 5px;border-radius:4px;vertical-align:1px}
+.ha.h i{background:rgba(77,163,255,.18)}.ha.a i{background:rgba(192,132,252,.18)}
+svg.chart text.cl-h{fill:var(--home)}svg.chart text.cl-a{fill:var(--away)}
+.price{color:var(--money)}
+.star{background:var(--gold);color:#000}
+.tag.w{border-color:var(--caution);color:var(--caution)}
+.tile:nth-child(1){border-top:3px solid var(--accent)}.tile:nth-child(2){border-top:3px solid var(--gold)}.tile:nth-child(3){border-top:3px solid var(--money)}.tile:nth-child(4){border-top:3px solid var(--away)}.tile:nth-child(5){border-top:3px solid var(--home)}.tile:nth-child(n+6){border-top:3px solid var(--caution)}
+.tile label{color:var(--text);opacity:.85}
+h2{border-left:4px solid var(--accent);padding-left:8px}
+.why h2{border-left-color:var(--gold)}.minis+*,.minis{--x:0}
+.mini-h b{color:var(--gold)}
+.reason b{color:var(--money)}
+.inj-part{color:var(--caution)!important}
+th{color:var(--gold)}
+.who span{color:var(--muted)}
+.move{color:var(--caution)}
