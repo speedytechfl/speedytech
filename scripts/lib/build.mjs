@@ -1,12 +1,5 @@
 // Turns normalized games into the files the dashboard reads.
-import { LEAGUES, marketValue, statIndexOf } from '../../site/lib/markets.js';
-
-export function bucketOf(league, row, pos) {
-  if (league === 'nba') { const c = (pos || '').slice(-1); return 'GFC'.includes(c) && c ? c : null; }
-  if (league === 'nfl') { const p = pos === 'FB' ? 'RB' : pos; return ['QB', 'RB', 'WR', 'TE'].includes(p) ? p : null; }
-  if (league === 'mlb') return row.g === 'bat' ? 'BAT' : row.st ? 'SP' : null;
-  return null;
-}
+import { LEAGUES, marketValue, statIndexOf, bucketOf } from '../../site/lib/markets.js';
 
 /** Competition ranking: 1 = allows the least. Ties share a rank. */
 export function rankAscending(entries) {
@@ -16,7 +9,7 @@ export function rankAscending(entries) {
   return ranks;
 }
 
-export function buildHistory(leagueKey, { season, teams, games, positions = null }) {
+export function buildHistory(leagueKey, { season, teams, games, positions = null, currentTeams = null }) {
   const cfg = LEAGUES[leagueKey];
   const idx = Object.fromEntries(Object.entries(cfg.groups).map(([g, def]) => [g, statIndexOf(def)]));
   const players = new Map();
@@ -36,7 +29,7 @@ export function buildHistory(leagueKey, { season, teams, games, positions = null
       p.g.push([gi, row.side, row.st, ...statRow]);
       p.n = row.name; p.t = row.team; p.p = posOf(row) ?? p.p; // most recent game wins
       if (row.pos) p.pc[row.pos] = (p.pc[row.pos] || 0) + 1;
-      const bucket = bucketOf(leagueKey, row, posOf(row));
+      const bucket = bucketOf(leagueKey, row.g, posOf(row), row.st);
       if (!bucket) continue;
       const defense = row.side === 1 ? g.away : g.home;
       const slot = ((allowed[defense] ||= {})[bucket] ||= {});
@@ -76,6 +69,8 @@ export function buildHistory(leagueKey, { season, teams, games, positions = null
       if (real.length) p.p = real[0][0];
     }
     delete p.pc;
+    // Traded or signed since his last game: show him with the team he is on now.
+    if (currentTeams?.[p.id] && teams[currentTeams[p.id]]) p.t = currentTeams[p.id];
     groups[key.split(':')[0]].players.push(p);
   }
   for (const g of Object.values(groups)) g.players.sort((a, b) => a.n.localeCompare(b.n));

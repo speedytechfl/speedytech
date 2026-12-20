@@ -105,3 +105,14 @@ export function statIndexOf(group) {
   group.stats.forEach((k, i) => { idx[k] = i; });
   return idx;
 }
+
+/**
+ * Defense-vs-position bucket for a player.
+ * NBA: G/F/C. NFL: QB/RB/WR/TE. MLB: all hitters, or starting pitchers.
+ */
+export function bucketOf(league, group, pos, started) {
+  if (league === 'nba') { const c = (pos || '').slice(-1); return c && 'GFC'.includes(c) ? c : null; }
+  if (league === 'nfl') { const p = pos === 'FB' ? 'RB' : pos; return ['QB', 'RB', 'WR', 'TE'].includes(p) ? p : null; }
+  if (league === 'mlb') return group === 'bat' ? 'BAT' : started ? 'SP' : null;
+  return null;
+}

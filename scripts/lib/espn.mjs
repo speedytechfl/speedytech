@@ -61,6 +61,8 @@ export function normalizeEvent(ev, teams) {
   const h = home.team.abbreviation, a = away.team.abbreviation;
   // All-Star / Pro Bowl teams are not real franchises.
   if (teams && (!teams[h] || !teams[a] || teams[h].id !== String(home.team.id) || teams[a].id !== String(away.team.id))) return null;
+  // The NBA Cup final is tagged regular season but does not count in standings or stats.
+  if (comp.type?.abbreviation === 'CC' || /cup championship/i.test(comp.notes?.[0]?.headline || '')) return null;
   const st = ev.status?.type || comp.status?.type || {};
   const rec = (c) => c.records?.find((r) => r.type === 'total')?.summary ?? null;
   return {
@@ -77,36 +79,35 @@ export function normalizeEvent(ev, teams) {
     as: away.score !== undefined && away.score !== '' ? num(away.score?.value ?? away.score) : null,
     homeRecord: rec(home), awayRecord: rec(away),
     venue: comp.venue?.fullName || null,
+    indoor: comp.venue?.indoor ?? null,
+    weather: ev.weather ? { text: ev.weather.displayValue || null, temp: ev.weather.temperature ?? ev.weather.highTemperature ?? null } : null,
     tv: comp.broadcasts?.flatMap((b) => b.names || []).join(', ') || null,
     odds: normalizeOdds(comp.odds?.[0]),
     note: comp.notes?.[0]?.headline || null,
   };
 }
 
-/** Which season should the board be built from, and what does its calendar look like? */
-export async function resolveSeason(league) {
+/**
+ * The season ESPN currently points at, or (with yearsBack) an earlier one.
+ * The caller falls back a year when the current one has no finished games yet
+ * (preseason), so nothing here depends on ESPN's season-type flag.
+ */
+export async function resolveSeason(league, yearsBack = 0) {
   const cur = await getJson(url(league, 'scoreboard'));
-  const lg = cur.leagues[0];
-  let year = lg.season.year;
-  const type = Number(lg.season.type?.type ?? lg.season.type?.id ?? 0);
-  let calendar = lg.calendar, calendarType = lg.calendarType;
-  let state = COUNTED_TYPES.has(type) ? 'in-season' : type === 1 ? 'preseason' : 'offseason';
-  const started = Date.parse(lg.season.startDate) <= Date.now();
-  if (state !== 'in-season' || !started) {
-    // Out of season: build from the most recent completed season instead.
-    year -= 1;
+  let lg = cur.leagues[0];
+  const year = lg.season.year - yearsBack;
+  if (yearsBack) {
     const probe = league === 'nfl' ? `scoreboard?dates=${year}&seasontype=2&week=1` : `scoreboard?dates=${year}0115`;
-    const prev = await getJson(url(league, probe));
-    calendar = prev.leagues[0].calendar; calendarType = prev.leagues[0].calendarType;
-    if (prev.leagues[0].season.year !== year) throw new Error(`${league}: asked for season ${year}, ESPN answered ${prev.leagues[0].season.year}`);
+    lg = (await getJson(url(league, probe))).leagues[0];
+    if (lg.season.year !== year) throw new Error(`${league}: asked for season ${year}, ESPN answered ${lg.season.year}`);
   }
   const label = league === 'nba' ? `${year - 1}-${String(year).slice(2)}` : String(year);
-  return { year, label, state, calendar, calendarType, currentScoreboard: cur };
+  return { year, label, state: 'in-season', calendar: lg.calendar, calendarType: lg.calendarType, currentScoreboard: cur };
 }
 
 /** Every counted game of the season up to now. Past days/weeks are cached. */
 export async function listSeasonGames(league, season, teams, cacheDir) {
-  const idxPath = join(cacheDir, league, String(season.year), 'schedule.json');
+  const idxPath = join(cacheDir, league, String(season.year), 'schedule-v2.json');
   const idx = (await readJson(idxPath)) || {};
   const now = Date.now();
   const units = []; // { key, query, endsAt }
@@ -131,7 +132,8 @@ export async function listSeasonGames(league, season, teams, cacheDir) {
     const d = await getJson(url(league, u.query));
     const events = (d.events || []).map((ev) => normalizeEvent(ev, teams)).filter((g) => g && COUNTED_TYPES.has(g.type));
     // A unit is settled once its window has passed and nothing is still pending.
-    const complete = now > u.endsAt && events.every((g) => g.state === 'post');
+    // An empty answer is never trusted as final: a transient blank response must not erase a day.
+    const complete = now > u.endsAt && (d.events || []).length > 0 && events.every((g) => g.state === 'post');
     idx[u.key] = { complete, events: events.map(({ odds, ...g }) => g) };
   });
   if (stale.length) await writeJson(idxPath, idx);
@@ -153,7 +155,8 @@ function nbaRows(box, sideOf) {
       if (a.didNotPlay || !a.stats?.length) continue;
       const g = (key) => a.stats[k[key]];
       const min = num(g('minutes'));
-      if (min <= 0) continue;
+      // Unused bench players arrive as all zeros; a few seconds of real play can round to 0 minutes.
+      if (min <= 0 && !a.stats.some((v) => /[1-9]/.test(String(v)))) continue;
       const [fgm, fga] = pair(g('fieldGoalsMade-fieldGoalsAttempted'), '-');
       const [fg3m, fg3a] = pair(g('threePointFieldGoalsMade-threePointFieldGoalsAttempted'), '-');
       const [ftm, fta] = pair(g('freeThrowsMade-freeThrowsAttempted'), '-');
@@ -230,19 +233,35 @@ export async function fetchSlate(league, season, teams) {
   return [...out.values()].sort((x, y) => x.date.localeCompare(y.date));
 }
 
-/** athleteId -> position abbreviation, from every team's current roster. */
-export async function fetchPositions(league, teams, cacheDir, maxAgeMs = 6 * 3600 * 1000) {
-  const path = join(cacheDir, league, 'positions.json');
-  const cached = await readJson(path);
-  if (cached && Date.now() - cached.at < maxAgeMs) return cached.pos;
-  const pos = { ...(cached?.pos || {}) }; // keep players who have since left a roster
-  await pool(Object.values(teams), 6, async (t) => {
-    const d = await getJson(url(league, `teams/${t.id}/roster`));
-    const groups = Array.isArray(d.athletes) && d.athletes[0]?.items ? d.athletes.flatMap((g) => g.items) : d.athletes || [];
-    for (const a of groups) if (a?.id && a.position?.abbreviation) pos[String(a.id)] = a.position.abbreviation;
+/**
+ * Current rosters: athleteId -> position and athleteId -> team.
+ * Players who are on no roster (released, retired) keep their last known
+ * position, looked up once from ESPN's athlete record so that their stats
+ * still count in defense-vs-position.
+ */
+export async function fetchRosters(league, teams, cacheDir, playedIds = [], maxAgeMs = 6 * 3600 * 1000) {
+  const path = join(cacheDir, league, 'rosters-v2.json');
+  let c = (await readJson(path)) || { at: 0, pos: {}, team: {}, looked: {} };
+  if (Date.now() - c.at >= maxAgeMs) {
+    const team = {}, pos = { ...c.pos };
+    await pool(Object.values(teams), 6, async (t) => {
+      const d = await getJson(url(league, `teams/${t.id}/roster`));
+      const list = Array.isArray(d.athletes) && d.athletes[0]?.items ? d.athletes.flatMap((g) => g.items) : d.athletes || [];
+      for (const a of list) { if (!a?.id) continue; team[String(a.id)] = t.abbr; if (a.position?.abbreviation) pos[String(a.id)] = a.position.abbreviation; }
+    });
+    c = { at: Date.now(), pos, team, looked: c.looked || {} };
+  }
+  const core = { nba: 'basketball/leagues/nba', nfl: 'football/leagues/nfl' }[league];
+  const missing = playedIds.filter((id) => !c.pos[id] && !c.looked[id]);
+  await pool(missing, 6, async (id) => {
+    try {
+      const a = await getJson(`https://sports.core.api.espn.com/v2/sports/${core}/athletes/${id}`, { retries: 1 });
+      if (a.position?.abbreviation) c.pos[id] = a.position.abbreviation;
+      c.looked[id] = 1;
+    } catch (err) { if (err.status === 404) c.looked[id] = 1; }
   });
-  await writeJson(path, { at: Date.now(), pos });
-  return pos;
+  await writeJson(path, c);
+  return { pos: c.pos, team: c.team };
 }
 
 export async function fetchInjuries(league) {

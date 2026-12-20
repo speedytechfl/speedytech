@@ -70,6 +70,7 @@ export function parseAmerican(v) {
 /** "o43.5" / "-13.5" / 43.5 -> number. */
 export function parseLine(v) {
   if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'string' && /^(pk|pick|even)/i.test(v.trim())) return 0; // pick'em
   const n = Number(String(v).replace(/^[ou]/i, '').replace('+', ''));
   return Number.isFinite(n) ? n : null;
 }

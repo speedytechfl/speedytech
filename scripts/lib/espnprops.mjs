@@ -48,7 +48,7 @@ export function parsePropBets(league, items) {
       if (line === null) continue;
       const key = `${pid}|${ou[name]}`;
       if (!pairs.has(key)) pairs.set(key, { pid, m: ou[name], entries: [] });
-      pairs.get(key).entries.push({ line, price, openLine: target(it.open), openPrice: parseAmerican(it.odds?.american?.open), updated: it.lastUpdated || null });
+      pairs.get(key).entries.push({ line, price, openLine: target(it.open), openPrice: parseAmerican(it.odds?.american?.open) });
     } else if (ladder[name]) {
       const t = target(it.current);
       if (t === null || price === null) continue;
@@ -73,7 +73,6 @@ export function parsePropBets(league, items) {
       g: 'all', pid: p.pid, m: p.m, line: over.line, main: true,
       books: [{ b: 'DraftKings', o: over.price, u: under.price }],
       open: { line: over.openLine, o: over.openPrice, u: under.openPrice },
-      updated: over.updated,
     });
     // Alternate lines from the ladder ("25+" = over 24.5). One-sided prices.
     for (const [t, price] of rungs.get(key) || []) {

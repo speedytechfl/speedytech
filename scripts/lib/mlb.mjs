@@ -98,3 +98,14 @@ export async function fetchSlate() {
   }
   return { games: [...seen.values()].sort((x, y) => x.date.localeCompare(y.date)), next };
 }
+
+/** playerId -> current MLB team abbreviation (trades and signings since his last game). */
+export async function fetchCurrentTeams(season, teams) {
+  const byId = Object.fromEntries(Object.values(teams).map((t) => [t.id, t.abbr]));
+  const out = {};
+  for (const yr of [season, season + 1]) {
+    const d = await getJson(`${BASE}/sports/1/players?season=${yr}`, { timeoutMs: 60000 }).catch(() => null);
+    for (const p of d?.people || []) { const abbr = byId[String(p.currentTeam?.id)]; if (abbr) out[String(p.id)] = abbr; }
+  }
+  return out;
+}

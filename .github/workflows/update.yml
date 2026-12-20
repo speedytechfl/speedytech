@@ -1,0 +1,64 @@
+name: Update data and publish
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # GitHub runs this roughly every 10-20 minutes
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Finished games never change, so they are kept between runs.
+      - name: Restore cached games
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache
+            site/data
+          key: edgeboard-v2-${{ github.run_id }}
+          restore-keys: edgeboard-v2-
+      - name: Test
+        run: npm test
+      - name: Fetch data
+        run: npm run update
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+      - name: Cache key
+        id: key
+        run: echo "key=edgeboard-v2-$(date -u +%Y%m%d)-$(find .cache -name '*.json' | wc -l)" >> "$GITHUB_OUTPUT"
+      - name: Save cached games
+        if: steps.cache.outputs.cache-matched-key != steps.key.outputs.key
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            .cache
+            site/data
+          key: ${{ steps.key.outputs.key }}
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

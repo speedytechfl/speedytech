@@ -25,8 +25,10 @@ async function loadGames(league, seasonYear, list, fetchOne) {
   const games = await pool(list, 8, async (g) => {
     const path = join(dir, `${g.id}.json`);
     const cached = await readJson(path);
-    const recent = now - Date.parse(g.date) < 3 * 86400000;
-    if (cached && !(recent && now - cached.fetchedAt > 6 * 3600000)) return cached;
+    // Stat corrections can land days later: recheck every 6h for 3 days, then daily until day 10.
+    const age = now - Date.parse(g.date), since = cached ? now - cached.fetchedAt : 0;
+    const recheck = age < 3 * 86400000 ? since > 6 * 3600000 : age < 10 * 86400000 ? since > 24 * 3600000 : false;
+    if (cached && !recheck) return cached;
     try {
       const fresh = await fetchOne(g);
       if (!fresh.rows.length) { if (cached) return cached; failed++; log(`  ! ${league} game ${g.id} (${g.away}@${g.home}) has no box score yet`); return null; }
@@ -42,15 +44,27 @@ async function loadGames(league, seasonYear, list, fetchOne) {
   return { games: games.filter(Boolean), fetched, failed };
 }
 
+/** Finished games played within the last 10 days, or a game coming up, means the season is live. */
+function seasonState(games, slate) {
+  const last = games.length ? Date.parse(games.at(-1).date) : 0;
+  const soon = slate.some((g) => g.state !== 'post' && g.type !== 1 && Date.parse(g.date) < Date.now() + 10 * 86400000);
+  return Date.now() - last < 10 * 86400000 || (soon && games.length) ? 'in-season' : 'offseason';
+}
+
 async function runEspnLeague(league) {
   const teams = await espn.fetchTeams(league);
-  const season = await espn.resolveSeason(league);
-  const list = await espn.listSeasonGames(league, season, teams, CACHE);
+  // Use the season ESPN points at; before its first game is played, fall back to the previous one.
+  let season = await espn.resolveSeason(league);
+  let list = await espn.listSeasonGames(league, season, teams, CACHE);
+  if (!list.length) { season = await espn.resolveSeason(league, 1); list = await espn.listSeasonGames(league, season, teams, CACHE); }
   const statKeys = LEAGUES[league].groups.all.stats;
   const { games, fetched, failed } = await loadGames(league, season.year, list, (g) => espn.fetchGame(league, g, statKeys));
-  const positions = league === 'nfl' ? await espn.fetchPositions(league, teams, CACHE) : null;
-  const history = buildHistory(league, { season, teams, games, positions });
-  const [slate, injuries] = await Promise.all([espn.fetchSlate(league, season, teams), espn.fetchInjuries(league).catch((e) => { log(`  ! ${league} injuries: ${e.message}`); return []; })]);
+  const skill = league === 'nfl' ? [...new Set(games.flatMap((g) => g.rows.filter((r) => r.s.passAtt + r.s.rushAtt + r.s.targets > 0).map((r) => r.id)))] : [];
+  const rosters = await espn.fetchRosters(league, teams, CACHE, skill);
+  const slate = await espn.fetchSlate(league, season, teams);
+  season.state = seasonState(games, slate);
+  const history = buildHistory(league, { season, teams, games, positions: league === 'nfl' ? rosters.pos : null, currentTeams: rosters.team });
+  const injuries = await espn.fetchInjuries(league).catch((e) => { log(`  ! ${league} injuries: ${e.message}`); return []; });
   return { history, live: { slate, next: null, injuries }, fetched, failed, listed: list.length };
 }
 
@@ -59,7 +73,8 @@ async function runMlb() {
   const teams = await mlb.fetchTeams(season.year);
   const list = mlb.listSeasonGames(season).filter((g) => teams[g.home] && teams[g.away]);
   const { games, fetched, failed } = await loadGames('mlb', season.year, list, (g) => mlb.fetchGame(g));
-  const history = buildHistory('mlb', { season, teams, games });
+  const currentTeams = await mlb.fetchCurrentTeams(season.year, teams).catch(() => null);
+  const history = buildHistory('mlb', { season, teams, games, currentTeams });
   const { games: slate, next } = await mlb.fetchSlate();
   // Game odds come from ESPN and are attached only on an exact team-name + day match.
   const upcoming = slate.filter((g) => g.state !== 'post');
