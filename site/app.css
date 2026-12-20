@@ -1,8 +1,8 @@
 :root {
-  /* Red, black and white. Overs read white, unders read red. */
+  /* Black and white with a red accent. Green = over / good deal, red = under / bad deal. */
   --bg: #000000; --panel: #0c0c0c; --panel2: #171717; --line: #2b2b2b; --text: #ffffff; --muted: #a3a3a3; --faint: #6b6b6b;
-  --accent: #e10600; --accent-ink: #ffffff; --over: #ffffff; --under: #ff3b30; --push: #7a7a7a; --warn: #ffffff; --blue: #bdbdbd;
-  --g3: rgba(255,255,255,.30); --g2: rgba(255,255,255,.18); --g1: rgba(255,255,255,.08);
+  --accent: #e10600; --accent-ink: #ffffff; --over: #22c55e; --under: #ff3b30; --push: #7a7a7a; --warn: #ffffff; --blue: #bdbdbd;
+  --g3: rgba(34,197,94,.55); --g2: rgba(34,197,94,.32); --g1: rgba(34,197,94,.15);
   --r3: rgba(225,6,0,.62); --r2: rgba(225,6,0,.38); --r1: rgba(225,6,0,.18);
   --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -75,7 +75,7 @@ tbody tr:hover td.sticky { background: var(--panel2); }
 .hr small { display: block; font-weight: 400; font-size: 10.5px; color: var(--muted); line-height: 1.1; }
 .h-g3 { background: var(--g3); } .h-g2 { background: var(--g2); } .h-g1 { background: var(--g1); } .h-r1 { background: var(--r1); } .h-r2 { background: var(--r2); } .h-r3 { background: var(--r3); } .h-na { color: var(--faint); font-weight: 400; }
 .tag { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; letter-spacing: .03em; vertical-align: middle; }
-.tag.o { background: #fff; color: #000; } .tag.u { background: var(--accent); color: #fff; } .tag.w { background: transparent; color: #fff; border: 1px solid #fff; } .tag.ref { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); } .tag.b { background: color-mix(in srgb, var(--blue) 20%, transparent); color: var(--blue); }
+.tag.o { background: #16a34a; color: #fff; } .tag.u { background: var(--accent); color: #fff; } .tag.w { background: transparent; color: #fff; border: 1px solid #fff; } .tag.ref { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); } .tag.b { background: color-mix(in srgb, var(--blue) 20%, transparent); color: var(--blue); }
 .logo { width: 18px; height: 18px; object-fit: contain; vertical-align: -4px; margin-right: 5px; }
 .price { font-family: var(--mono); font-size: 12.5px; }
 .move { font-size: 11px; color: var(--muted); }
@@ -120,5 +120,5 @@ tbody tr:hover td.sticky { background: var(--panel2); }
 .cols > *, .grid > * { min-width: 0; }
 .plain { width: 100%; table-layout: auto; } .panel.pad { overflow-x: auto; }
 
-a.over { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+a.over { color: #fff; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .banner { background: #140000; border-color: var(--accent); }
