@@ -40,20 +40,19 @@ a.link:hover, a.over:hover { text-decoration-color: var(--text); }
 
 /* ---------- header ---------- */
 .chrome { position: sticky; top: 0; z-index: 20; }
-.top { background: #0a0a0a; border-top: 3px solid var(--accent); }
-.top-row { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s5); max-width: 1528px; margin: 0 auto; }
+.top { background: #050505; }
+.top-row { display: flex; align-items: center; gap: var(--s5); padding: 18px var(--s6); max-width: 1528px; margin: 0 auto; }
 .brand { display: flex; align-items: center; gap: var(--s3); flex: none; }
-.brand .mark { width: 36px; height: 36px; flex: none; display: block; }
+.brand .mark { width: 38px; height: 30px; flex: none; display: block; fill: var(--accent); }
 .brand .bt { display: flex; flex-direction: column; line-height: 1; }
-.brand .bn { font: 700 var(--fs-2xl)/1 var(--display); letter-spacing: .005em; white-space: nowrap; }
-.brand .bn b { font-weight: 800; font-style: italic; color: var(--accent); margin-right: 1px; }
-.brand small { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 5px; white-space: nowrap; }
-.leagues { display: flex; gap: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; margin-left: var(--s2); flex: none; }
-.leagues a { display: flex; align-items: center; height: 32px; padding: 0 18px; border-radius: 999px; font: 700 var(--fs-lg)/1 var(--display); letter-spacing: .06em; color: var(--muted); transition: color .15s, background-color .15s; }
+.brand .bn { font: italic 800 30px/.9 var(--display); letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
+.brand small { font: 600 11px/1 var(--body); letter-spacing: .34em; text-transform: uppercase; color: var(--muted); margin-top: 6px; white-space: nowrap; }
+.leagues { display: flex; gap: var(--s5); align-self: stretch; align-items: stretch; margin: -18px 0 -18px var(--s3); padding-left: var(--s6); border-left: 1px solid var(--line); flex: none; }
+.leagues a { display: flex; align-items: center; padding: 0 2px; font: 700 20px/1 var(--display); letter-spacing: .1em; color: var(--faint); box-shadow: inset 0 -3px 0 transparent; transition: color .15s, box-shadow .15s; }
 .leagues a:hover { color: var(--text); }
-.leagues a.on { background: var(--accent); color: #fff; }
+.leagues a.on { color: #fff; box-shadow: inset 0 -3px 0 var(--accent); }
 .leagues a .dot { width: 6px; height: 6px; border-radius: 50%; background: #5c5c5c; margin-left: 7px; }
-.leagues a .dot.live { background: var(--over); } .leagues a.on .dot { background: rgba(255,255,255,.45); } .leagues a.on .dot.live { background: #fff; }
+.leagues a .dot.live { background: var(--over); }
 .search { position: relative; flex: 1 1 200px; max-width: 320px; margin-left: auto; }
 .search input { width: 100%; height: var(--ctl); background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 0 var(--s3); outline: none; transition: border-color .15s; }
 .search input::placeholder, .controls input::placeholder { color: var(--faint); }
@@ -64,13 +63,13 @@ a.link:hover, a.over:hover { text-decoration-color: var(--text); }
 .fresh { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 .fresh .pulse { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--over); margin-right: 6px; }
 .fresh.stale .pulse { background: var(--caution); }
-.views { background: #0a0a0a; border-top: 1px solid #1c1c1c; border-bottom: 1px solid var(--line); padding: 0 var(--s3); overflow-x: auto; scrollbar-width: none; }
+.views { background: #0a0a0a; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 var(--s6); overflow-x: auto; scrollbar-width: none; }
 .views::-webkit-scrollbar { display: none; }
-.views-in { display: flex; align-items: stretch; gap: var(--s1); max-width: 1504px; margin: 0 auto; }
-.views a { display: flex; align-items: center; height: 44px; padding: 0 var(--s3); font: 600 17px/1 var(--display); letter-spacing: .025em; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; border-top: 3px solid transparent; transition: color .15s, border-color .15s; }
+.views-in { display: flex; align-items: stretch; gap: 34px; max-width: 1464px; margin: 0 auto; }
+.views a { display: flex; align-items: center; height: 50px; padding: 0; font: 600 18px/1 var(--display); letter-spacing: .04em; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; border-top: 3px solid transparent; transition: color .15s, border-color .15s; }
 .views a:hover { color: var(--text); }
 .views a.on { color: var(--text); font-weight: 700; border-bottom-color: var(--accent); }
-.views .gap { flex: 1 0 var(--s4); }
+.views .gap { flex: 1 0 0; }
 .views a.sec { font: 500 var(--fs-sm)/1 var(--body); letter-spacing: 0; }
 .views a.sec.on { font-weight: 600; }
 
@@ -271,7 +270,7 @@ dl.terms { display: grid; grid-template-columns: max-content 1fr; gap: var(--s2)
 /* ---------- footer ---------- */
 .foot { border-top: 1px solid var(--line); margin-top: var(--s6); color: var(--faint); font-size: var(--fs-sm); }
 .foot-in { max-width: 1528px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s6); } .foot p { margin: var(--s1) 0; max-width: 90ch; }
-.foot-brand { font: 700 var(--fs-xl)/1 var(--display); color: var(--text); margin-bottom: var(--s2); } .foot-brand b { font-weight: 800; font-style: italic; color: var(--accent); }
+.foot-brand { display: flex; align-items: center; gap: var(--s2); font: italic 800 var(--fs-xl)/1 var(--display); letter-spacing: .03em; text-transform: uppercase; color: var(--text); margin-bottom: var(--s3); } .foot-brand .mark { width: 24px; height: 19px; fill: var(--accent); } .foot-brand i { font-style: normal; font-weight: 600; color: var(--muted); }
 .foot .foot-rg { color: var(--muted); } .foot a { color: var(--text); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 
 /* ---------- entry tray ---------- */
@@ -340,17 +339,17 @@ body:not(.simple) .simple-only { display: none !important; }
 /* ---------- smaller screens ---------- */
 .narrow { display: none; }
 @media (max-width: 1180px) { .fresh { display: none; } }
-@media (max-width: 960px) { .brand small .wide { display: none; } .leagues a { padding: 0 14px; } }
+@media (max-width: 960px) { .top-row { padding: 14px var(--s4); gap: var(--s4); } .leagues { margin: -14px 0; padding-left: var(--s4); gap: var(--s4); } .views { padding: 0 var(--s4); } .views-in { gap: 24px; } }
 @media (max-width: 700px) {
   /* the header scrolls away; only the tab strip stays pinned */
   .chrome { display: contents; }
-  .top-row { flex-wrap: wrap; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3) var(--s3); }
-  .brand { gap: var(--s2); margin-right: auto; } .brand .mark { width: 32px; height: 32px; } .brand .bn { font-size: 22px; } .brand small { font-size: 10px; margin-top: 4px; }
+  .top-row { flex-wrap: wrap; gap: var(--s3) var(--s3); padding: var(--s3) var(--s3) var(--s3); }
+  .brand { gap: 10px; margin-right: auto; } .brand .mark { width: 30px; height: 24px; } .brand .bn { font-size: 24px; } .brand small { font-size: 9px; letter-spacing: .3em; margin-top: 5px; }
   .seg.mode { height: 30px; font-size: var(--fs-sm); } .seg.mode button { padding: 0 10px; }
-  .leagues { order: 3; margin-left: 0; } .leagues a { height: 30px; padding: 0 13px; }
+  .leagues { order: 3; margin: 0; padding: 0 var(--s1); border-left: 0; gap: var(--s4); align-self: center; } .leagues a { height: 38px; font-size: 18px; }
   .search { order: 4; flex: 1 1 120px; max-width: none; margin-left: 0; } .search input { height: 38px; font-size: 16px; }
   .views { position: sticky; top: 0; z-index: 20; padding: 0 var(--s1); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
-  .views-in { padding-right: 40px; width: max-content; } .views a { height: 42px; padding: 0 10px; font-size: var(--fs-lg); } .views .gap { flex: 0 0 var(--s2); }
+  .views-in { padding-right: 40px; width: max-content; gap: 22px; } .views a { height: 44px; font-size: 17px; } .views .gap { flex: 0 0 0; }
   main { padding: var(--s4) var(--s3) var(--s5); }
   h1 { font-size: var(--fs-2xl); }
   th, td { padding: 6px var(--s2); }
