@@ -139,3 +139,19 @@ a.over { color: #fff; text-decoration: underline; text-decoration-color: var(--a
 .mini-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 
 .star{color:#fff;font-weight:700;background:var(--accent);border-radius:999px;padding:1px 7px;font-size:11px}
+
+/* entry builder */
+button.add { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; min-width: 34px; padding: 2px 7px; cursor: pointer; font-weight: 700; line-height: 1.5; }
+button.add:hover { border-color: var(--text); } button.add.on { background: #16a34a; border-color: #16a34a; color: #fff; }
+.btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; cursor: pointer; } .btn:hover:not(:disabled) { border-color: var(--text); } .btn:disabled { color: var(--faint); cursor: default; }
+.seg button.on.o { background: #16a34a; color: #fff; } .seg button.on.u { background: var(--accent); color: #fff; }
+.entry-add { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+body.has-tray main { padding-bottom: 70px; } body.has-tray .foot { padding-bottom: 80px; }
+.tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; background: var(--panel); border-top: 1px solid var(--accent); box-shadow: 0 -10px 30px rgba(0,0,0,.6); max-height: 70vh; display: flex; flex-direction: column; }
+.tray-bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; flex-wrap: wrap; } .tray-open { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tray-body { padding: 0 16px 12px; overflow: auto; max-width: 1480px; width: 100%; margin: 0 auto; }
+.tray-body td { white-space: normal; } .tray-body button.x { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 8px; } .tray-body button.x:hover { color: var(--under); }
+.tray-msg { color: #fff; border-left: 3px solid var(--accent); padding: 2px 8px; margin: 6px 0; } .tray-ok { color: var(--over); font-weight: 600; margin: 6px 0; } .tray-note { margin: 3px 0; color: var(--muted); }
+@media (max-width: 640px) { .tray-bar { padding: 7px 10px; gap: 8px; } .tray-bar > .small { display: none; } .tray-body { padding: 0 10px 10px; } .entry-add { margin-left: 0; } }
+.mini .spark { width: 100%; height: auto; max-width: 190px; }
+@media (max-width: 640px) { .minis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .mini-h { flex-direction: column; gap: 0; } .tray-bar b, .tray-bar .wide { display: none; } }

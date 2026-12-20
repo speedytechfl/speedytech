@@ -125,3 +125,56 @@ test('scanMarket finds cross-book arbs and middles only', () => {
   assert.deepEqual(r.middles[0].window, [22.5, 24.5]);
   assert.equal(E.scanMarket([{ line: 5.5, books: [{ b: 'A', o: 150, u: 150 }] }]).arbs.length, 0); // same book never counts
 });
+
+test('verdictOf: one threshold for the lean', () => {
+  assert.equal(E.verdictOf(1.5), 'over');
+  assert.equal(E.verdictOf(1.49), 'none');
+  assert.equal(E.verdictOf(0), 'none');
+  assert.equal(E.verdictOf(-1.5), 'under');
+  assert.equal(E.verdictOf(-4), 'under');
+});
+
+test('confirmDir: a trend does not count when those games clearly went the other way', () => {
+  // Down trend, but over the line in 6 of 8: not a reason for the under.
+  assert.equal(E.confirmDir(-1, 6, 2), 0);
+  // Up trend, but over in only 1 of 5: not a reason for the over.
+  assert.equal(E.confirmDir(1, 1, 4), 0);
+  // Exactly 60% the other way is enough to cancel.
+  assert.equal(E.confirmDir(-1, 3, 2), 0);
+  assert.equal(E.confirmDir(1, 2, 3), 0);
+  // A mixed record leaves the trend standing (it offsets a stale season record).
+  assert.equal(E.confirmDir(1, 3, 4), 1);
+  assert.equal(E.confirmDir(-1, 4, 3), -1);
+  // Record agrees with the trend.
+  assert.equal(E.confirmDir(1, 5, 0), 1);
+  assert.equal(E.confirmDir(-1, 0, 5), -1);
+  // No trend or no graded games: nothing.
+  assert.equal(E.confirmDir(0, 5, 0), 0);
+  assert.equal(E.confirmDir(1, 0, 0), 0);
+});
+
+test('lineMove: direction, size and the sharp flag', () => {
+  assert.equal(E.lineMove(5.5, 5.5), null);
+  assert.equal(E.lineMove(null, 5.5), null);
+  assert.equal(E.lineMove(undefined, 5.5), null);
+  const down = E.lineMove(5.5, 4.5);
+  assert.equal(down.up, false); assert.equal(down.sharp, true); close(down.pct, -1 / 5.5);
+  const small = E.lineMove(285.5, 284.5);
+  assert.equal(small.sharp, false); assert.equal(small.up, false);
+  const up = E.lineMove(78.5, 91.5);
+  assert.equal(up.up, true); assert.equal(up.sharp, true);
+  assert.equal(E.lineMove(20, 22).sharp, true); // exactly 10%
+  assert.equal(E.lineMove(24.5, 26.5).sharp, false); // 8%
+});
+
+test('isLowUsage: quarterbacks by attempts, everyone else by zero looks', () => {
+  assert.equal(E.isLowUsage('qb', 0, 28), true);
+  assert.equal(E.isLowUsage('qb', 4, 30), true);
+  assert.equal(E.isLowUsage('qb', 11, 32), true); // under 40% of his usual
+  assert.equal(E.isLowUsage('qb', 17, 30), false);
+  assert.equal(E.isLowUsage('qb', 3, 6), false); // a backup's normal day is not flagged
+  assert.equal(E.isLowUsage('skill', 0, 7), true);
+  assert.equal(E.isLowUsage('skill', 1, 7), false); // a quiet game is still a real game
+  assert.equal(E.isLowUsage('skill', 0, 2), false);
+  assert.equal(E.isLowUsage('qb', null, 30), false);
+});

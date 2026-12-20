@@ -8,9 +8,10 @@ injuries — and adds a pick'em edge finder for PrizePicks / Betr / Underdog.
 
 | Page | What it shows |
 |---|---|
-| **Props board** | Every posted DraftKings line with over-rates for last 5 / 10 / 20 / season, vs the opponent, home/away, streak, opponent rank vs position, the market's no-vig probability and a conservative edge. |
+| **Props board** | Every posted DraftKings line with over-rates for last 5 / 10 / 20 / season, vs the opponent, home/away, streak, opponent rank vs position, the market's no-vig probability, a conservative record edge and one OVER / UNDER / NO LEAN tag from the weighed reasons. Filters for kickoff window (e.g. the Sunday 1:00 slate), games played, strong records and injury-listed players. |
+| **Entry tray** | Press ＋ on any prop to build up to three six-pick pick'em entries: one pick per player, at least two teams, warnings for linked picks (same game, teammates, quarterback + receiver), export as JSON or Markdown. Saved in the browser. |
 | **Pick'em edge** | Type the line your pick'em app shows; it is priced from the sportsbook's no-vig odds and alternate ladder and compared with your entry's break-even. |
-| **Player page** | Game-by-game chart against any line you choose, splits, alternate lines with break-evens, full game log. |
+| **Player page** | Game-by-game chart against any line you choose, every other stat's last 10 games, the reasons behind the lean, splits, what-ifs (without a teammate, full games only, with the likely quarterback), alternate lines with break-evens, full game log. |
 | **Games & odds** | Spread, total, moneyline, where each opened, no-vig win %, weather, probable pitchers. |
 | **Defense vs position** | What each team allows per game to each position, ranked. |
 | **Injuries** | Current statuses and notes. |
@@ -47,5 +48,8 @@ npm test
 - Hit rates describe the past. Sportsbooks price injuries and role changes faster than a hit rate shows them.
   The dependable edges are structural: a pick'em line softer than the sportsbook's no-vig price, or one book off the consensus.
 - NFL box scores only list players who recorded a stat, so zero-touch games are missing from NFL logs.
+  Games where a player barely took part are marked LOW-USE and left out of the lean; the "likely QB" is inferred
+  from which quarterback has passing lines posted. Neither is confirmed by any feed.
+- Line movement and (outside points / touchdown props) the game total are shown as context and do not move the lean.
 - MLB sportsbook lines are not wired up yet: the feed could not be checked in the off-season.
 - For research and entertainment. Not betting advice. 21+ where legal. Problem gambling help: 1-800-GAMBLER.

@@ -1,6 +1,6 @@
 // Data loading + every number the dashboard shows. No DOM in here.
 import { LEAGUES, marketValue, statIndexOf, bucketOf } from './markets.js';
-import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket } from './edge.js';
+import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket, verdictOf, confirmDir, lineMove, isLowUsage } from './edge.js';
 
 const cache = { history: {}, live: {} };
 
@@ -49,16 +49,44 @@ export function series(h, player, marketKey) {
   if (player._series[marketKey]) return player._series[marketKey];
   const market = h.marketByKey[marketKey];
   const grp = h.groups[player.group];
-  const out = [];
+  const out = [], low = lowUsageGames(h, player);
   for (let i = player.g.length - 1; i >= 0; i--) {
     const row = player.g[i];
     const game = h.games[row[0]];
     const home = row[1] === 1;
     const stats = row.slice(3);
-    out.push({ v: marketValue(market, grp.idx, stats), gi: row[0], game, home, started: row[2] === 1, team: home ? game.h : game.a, opp: home ? game.a : game.h, stats });
+    out.push({ v: marketValue(market, grp.idx, stats), gi: row[0], game, home, started: row[2] === 1, team: home ? game.h : game.a, opp: home ? game.a : game.h, stats, low: low.get(row[0]) || null });
   }
   player._series[marketKey] = out;
   return out;
+}
+
+/**
+ * NFL games where the player barely took part (left hurt, mop-up duty, a gadget snap):
+ * game index -> a plain note. They stay in the log and the raw hit rates, are marked
+ * wherever they show, and are left out of the record the lean is built on.
+ */
+const NFL_SKILL = new Set(['QB', 'RB', 'WR', 'TE', 'FB']);
+export function lowUsageGames(h, player) {
+  if (player._low) return player._low;
+  const out = new Map();
+  if (h.league === 'nfl' && NFL_SKILL.has(player.p)) {
+    const idx = h.groups[player.group].idx, qb = player.p === 'QB';
+    const use = (r) => (qb ? r[3 + idx.passAtt] || 0 : (r[3 + idx.targets] || 0) + (r[3 + idx.rushAtt] || 0));
+    const typical = median(player.g.map(use));
+    for (const r of player.g) {
+      if (!isLowUsage(qb ? 'qb' : 'skill', use(r), typical)) continue;
+      out.set(r[0], qb ? `Low-usage game: ${use(r) ? `only ${use(r)}` : 'no'} pass attempt${use(r) === 1 ? '' : 's'} (he usually throws about ${Math.round(typical)}).` : `Low-usage game: no targets or carries (he usually gets about ${Math.round(typical)}).`);
+    }
+  }
+  player._low = out;
+  return out;
+}
+/** The games a record should be judged on: low-usage games removed (unless that leaves nothing). */
+export function fullGames(games) {
+  if (!games.some((x) => x.low)) return games;
+  const full = games.filter((x) => !x.low);
+  return full.length ? full : games;
 }
 
 /** Baseball starters are judged on their starts only. */
@@ -148,22 +176,28 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
   const vsOpp = opp ? summarize(games.filter((x) => x.opp === opp), line) : null;
   const split = isHome === null ? null : summarize(games.filter((x) => x.home === isHome), line);
   const mkt = marketProb(lineRec);
-  const e = estimate(season, mkt);
+  // The record the lean and the edge are built on leaves out low-usage games.
+  const full = fullGames(games), lowN = games.length - full.length;
+  const rec = lowN ? summarize(full, line) : season;
+  const e = estimate(rec, mkt);
   const bucket = bucketOf(h.league, player.group, player.p, player.p === 'SP');
   const dvp = opp && bucket ? h.dvp[opp]?.b?.[bucket]?.[marketKey] || null : null;
   const row = {
     player, marketKey, market: h.marketByKey[marketKey], line, lineRec, game, opp, isHome,
-    l5: win(5), l10: win(10), l20: win(20), season, vsOpp, split,
+    l5: win(5), l10: win(10), l20: win(20), season, vsOpp, split, rec, lowN, games: games.length,
+    move: lineMove(lineRec?.open?.line, line),
+    lowGames: lowN ? games.map((x, i) => ({ x, i })).filter(({ x }) => x.low).map(({ x, i }) => ({ date: x.game.d.slice(5, 10).replace('-', '/'), opp: x.opp, note: x.low, recent: i < 2 })) : [],
     streak: currentStreak(games.map((x) => x.v), line),
-    mkt, ...e, lean: e.edge >= 0 ? 'over' : 'under',
+    mkt, ...e, lean: 'none',
     dvp, dvpTeams: h.dvpTeams, bucket,
     injury: live.injuryById.get(player.id) || null,
     teamGamesMissed: missedRecently(h, player),
     star: (player.group === STAR_WEIGHTS[h.league].group && starRanks(h).get(player.id)) || null,
   };
-  row.why = factors(h, live, row, games);
+  row.why = factors(h, live, row, full);
+  // One lean everywhere: the verdict of the weighed reasons. `edge` is the record alone.
+  row.lean = row.why.verdict;
   row.bet = bestBet(row);
-  if (row.why.verdict !== 'none') row.lean = row.why.verdict;
   return row;
 }
 
@@ -240,25 +274,31 @@ export function searchPlayers(h, q, limit = 12) {
 // own evidence. dir: +1 supports the over, -1 the under, 0 is context only.
 // ---------------------------------------------------------------------------
 const BLOWOUT = { nba: { spread: 10.5, margin: 15 }, nfl: { spread: 9.5, margin: 14 } };
-const OUT_RE = /out|reserve|suspen|doubtful|injured list|-day/i;
+// "10-Day IL" counts as out; an NBA "Day-To-Day" player may well play and does not.
+const OUT_RE = /out|reserve|suspen|doubtful|injured list|\d+-day/i;
+const MAYBE_RE = /day-to-day/i;
 const PASSING = new Set(['passYds', 'passTD', 'passCmp', 'passAtt', 'recYds', 'rec', 'targets', 'recLong']);
 const RUSHING = new Set(['rushYds', 'rushAtt', 'rushLong']);
 const avgOf = (games) => mean(games.map((x) => x.v));
 const rel = (a, b) => (b ? (a - b) / b : 0);
 const one = (v) => (v === null ? '–' : v.toFixed(1));
 
-/** Teammates listed as out who normally carry a real share of the offense. */
+/**
+ * Teammates listed as out who normally carry a real share of the offense.
+ * `maybe` marks a day-to-day teammate: he may play, so his absence is shown as a what-if and never counted.
+ */
 export function keyTeammatesOut(h, live, player) {
   const out = [];
   for (const inj of live.injuries) {
-    if (inj.team !== player.t || !inj.id || inj.id === player.id || !OUT_RE.test(inj.status)) continue;
+    const maybe = MAYBE_RE.test(inj.status);
+    if (inj.team !== player.t || !inj.id || inj.id === player.id || !(maybe || OUT_RE.test(inj.status))) continue;
     const mate = h.players[player.group]?.get(inj.id);
     if (!mate || mate.g.length < 3) continue;
     const idx = h.groups[player.group].idx;
     const load = (k) => mean(mate.g.map((r) => r[3 + idx[k]]));
     const weight = h.league === 'nba' ? load('min') : h.league === 'nfl' ? load('passAtt') + load('rushAtt') + load('targets') : 0;
     if (h.league === 'nba' ? weight < 20 : weight < 5) continue;
-    out.push({ inj, mate, weight, played: new Set(mate.g.map((r) => r[0])) });
+    out.push({ inj, mate, weight, maybe, played: new Set(mate.g.map((r) => r[0])) });
   }
   return out.sort((a, b) => b.weight - a.weight).slice(0, 3);
 }
@@ -272,23 +312,83 @@ const h_index = (x) => x.gi;
 
 export const isBlowout = (league, x) => BLOWOUT[league] && Math.abs(x.game.hs - x.game.as) >= BLOWOUT[league].margin;
 
+// Stats a game total says something direct about: points and touchdowns. For everything
+// else (yards, catches, attempts, rebounds...) the total is background only — in this
+// season's logs those stats show no measurable link to how high-scoring the game was expected to be.
+const TOTAL_MARKETS = { nba: new Set(['pts', 'pra', 'pr', 'pa']), nfl: new Set(['passTD', 'anyTD']) };
+// Stats that depend on who is throwing the ball.
+const QB_DEPENDENT = new Set(['recYds', 'rec', 'targets', 'recLong', 'rushRecYds']);
+const QB_MARKETS = new Set(['passYds', 'passTD', 'passCmp', 'passAtt', 'passInt', 'passRushYds']);
+
+/** `${game index}|${team}` -> the player who threw the most passes for that team in that game. */
+export function primaryPassers(h) {
+  if (h._passers) return h._passers;
+  const m = new Map();
+  if (h.league === 'nfl') {
+    const k = h.groups.all.idx.passAtt;
+    for (const p of h.players.all.values()) for (const r of p.g) {
+      const att = r[3 + k]; if (!att) continue;
+      const key = `${r[0]}|${r[1] === 1 ? h.games[r[0]].h : h.games[r[0]].a}`, cur = m.get(key);
+      if (!cur || att > cur.att) m.set(key, { p, att });
+    }
+  }
+  h._passers = m;
+  return m;
+}
+
+/**
+ * Who is likely to start at quarterback for a team's next game. No feed publishes depth
+ * charts, so this is INFERRED: the one quarterback on the team the sportsbook has posted
+ * passing lines for. Returns null when that is not exactly one player.
+ * started = the game indexes in which he was his current team's main passer.
+ */
+export function likelyQB(h, live, team) {
+  if (h.league !== 'nfl' || !team) return null;
+  const cache = (live._qbs ||= new Map());
+  if (!cache.has(team)) {
+    const ids = new Set();
+    const now = Date.now();
+    for (const l of live.lines?.lines || []) {
+      if (l.live || !QB_MARKETS.has(l.m) || Date.parse(l.start) <= now) continue;
+      const p = h.players[l.g]?.get(l.pid);
+      if (p && p.t === team && p.p === 'QB') ids.add(p.id);
+    }
+    let out = null;
+    if (ids.size === 1) {
+      const p = h.players.all.get([...ids][0]), started = new Set();
+      for (const [key, v] of primaryPassers(h)) if (v.p.id === p.id && key.endsWith(`|${team}`)) started.add(Number(key.split('|')[0]));
+      out = { p, started };
+    }
+    cache.set(team, out);
+  }
+  return cache.get(team);
+}
+
 export function factors(h, live, row, games) {
   const f = [];
-  const add = (key, label, dir, weight, text) => f.push({ key, label, dir, weight, text });
+  const add = (key, label, dir, weight, text, extra) => f.push({ key, label, dir, weight, text, ...extra });
   const { player, line, game, opp, market, marketKey } = row;
   const stat = market.label.toLowerCase();
-  const seasonAvg = row.season.avg;
+  const rec = row.rec || row.season, lowN = row.lowN || 0;
+  const seasonAvg = rec.avg;
+  const sub = (g) => (lowN ? summarize(g, line) : null); // re-count a split on full games only
+  const vsOpp = (lowN && opp ? sub(games.filter((x) => x.opp === opp)) : row.vsOpp);
+  const split = lowN && row.isHome !== null ? sub(games.filter((x) => x.home === row.isHome)) : row.split;
+  const side = (d) => (d > 0 ? 'over' : 'under');
+  // Wording for a trend that the record against the line does not back up.
+  const unconfirmed = (trend, dir, hits, n) => (trend && !dir ? ` He still went ${trend > 0 ? 'under' : 'over'} ${line} in ${trend > 0 ? n - hits : hits} of those ${n}, so this is not counted as a reason for the ${side(trend)}.` : '');
 
   // 1. Season-long record against this exact line.
-  const sg = row.season.hits + row.season.misses;
-  if (sg >= 8 && row.season.rate !== null) {
-    const d = row.season.rate >= 0.6 ? 1 : row.season.rate <= 0.4 ? -1 : 0;
-    add('season', 'Season record', d, 1.5, `Over ${line} in ${row.season.hits} of ${sg} games this season (${Math.round(row.season.rate * 100)}%), averaging ${one(seasonAvg)}.`);
+  const sg = rec.hits + rec.misses;
+  if (sg >= 8 && rec.rate !== null) {
+    const d = rec.rate >= 0.6 ? 1 : rec.rate <= 0.4 ? -1 : 0;
+    add('season', 'Season record', d, 1.5, `Over ${line} in ${rec.hits} of ${sg} ${lowN ? 'full games' : 'games'} this season (${Math.round(rec.rate * 100)}%), averaging ${one(seasonAvg)}.`);
   }
   // 2. Recent form versus his own season norm.
   if (games.length >= 8) {
-    const l5 = avgOf(games.slice(0, 5)), r = rel(l5, seasonAvg);
-    add('form', 'Recent form', r >= 0.1 ? 1 : r <= -0.1 ? -1 : 0, 1, `Last 5 average ${one(l5)} vs ${one(seasonAvg)} for the season (${r >= 0 ? '+' : ''}${Math.round(r * 100)}%). Over in ${row.l5.hits} of ${row.l5.hits + row.l5.misses} of those.`);
+    const l5g = games.slice(0, 5), l5 = avgOf(l5g), r = rel(l5, seasonAvg), hr = hitRate(l5g.map((x) => x.v), line);
+    const trend = r >= 0.1 ? 1 : r <= -0.1 ? -1 : 0, dir = confirmDir(trend, hr.hits, hr.misses);
+    add('form', 'Recent form', dir, 1, `Last 5 ${lowN ? 'full games ' : ''}average ${one(l5)} vs ${one(seasonAvg)} for the season (${r >= 0 ? '+' : ''}${Math.round(r * 100)}%). Over in ${hr.hits} of ${hr.hits + hr.misses} of those.${unconfirmed(trend, dir, hr.hits, hr.hits + hr.misses)}`);
   }
   // 3. Minutes / role (NBA).
   if (h.league === 'nba' && marketKey !== 'min') {
@@ -300,14 +400,41 @@ export function factors(h, live, row, games) {
   }
   // 4. Teammates out: how he has actually done without them.
   for (const t of keyTeammatesOut(h, live, player)) {
-    const split = withWithout(games, player, t);
-    const n0 = split.without.length, a0 = avgOf(split.without), a1 = avgOf(split.with);
-    if (n0 >= 2 && a1 !== null) {
-      const r = rel(a0, a1), hr = hitRate(split.without.map((x) => x.v), line);
-      add(`out:${t.mate.id}`, `${t.mate.n} is ${t.inj.status.toLowerCase()}`, n0 >= 3 && r >= 0.08 ? 1 : n0 >= 3 && r <= -0.08 ? -1 : 0, 2,
-        `In ${n0} games without ${t.mate.n} he averages ${one(a0)} ${stat} vs ${one(a1)} with him, and went over ${line} in ${hr.hits} of ${hr.hits + hr.misses}.${n0 < 3 ? ' Too few games to lean on.' : ''}`);
+    const sp = withWithout(games, player, t);
+    const n0 = sp.without.length, n1 = sp.with.length, a0 = avgOf(sp.without), a1 = avgOf(sp.with);
+    const label = `${t.mate.n} is ${t.inj.status.toLowerCase()}`, extra = { pos: t.mate.p, maybe: t.maybe };
+    const isQB = t.mate.p === 'QB';
+    if (n0 >= 2 && n1 >= 1) {
+      const r = rel(a0, a1), hr = hitRate(sp.without.map((x) => x.v), line);
+      const trend = n0 >= 3 ? (r >= 0.08 ? 1 : r <= -0.08 ? -1 : 0) : 0, dir = t.maybe ? 0 : confirmDir(trend, hr.hits, hr.misses);
+      if (t.maybe) extra.swing = trend !== 0;
+      add(`out:${t.mate.id}`, label, dir, 2,
+        `${t.maybe ? 'He may still play, so this is not counted for either side. If he sits: in' : 'In'} ${n0} games without ${t.mate.n} he averages ${one(a0)} ${stat} vs ${one(a1)} in ${n1} with him, and went over ${line} in ${hr.hits} of ${hr.hits + hr.misses}.${n0 < 3 ? ' Too few games to lean on.' : ''}${t.maybe ? '' : unconfirmed(trend, dir, hr.hits, hr.hits + hr.misses)}`, extra);
+    } else if (n0 >= 1 && n1 === 0) {
+      add(`out:${t.mate.id}`, label, 0, 0, `${n0 === 1 ? 'His one game' : `All ${n0} of his games`} for ${player.t} this season came with ${t.mate.n} out, so his numbers already describe playing without him. There is no "with him" sample to compare.`, extra);
+    } else if (n0 === 1) {
+      add(`out:${t.mate.id}`, label, 0, 0, `Only one game without ${t.mate.n} this season (${one(a0)} ${stat}, vs ${one(a1)} in ${n1} with him). Too few to lean on.`, extra);
     } else {
-      add(`out:${t.mate.id}`, `${t.mate.n} is ${t.inj.status.toLowerCase()}`, 0, 0, `${t.mate.n} has played every game he has this season, so there is no "without him" sample yet. Expect his ${h.league === 'nba' ? `${one(t.weight)} minutes` : 'touches'} to be spread around.`);
+      add(`out:${t.mate.id}`, label, 0, 0, `${t.mate.n} played in every one of this player's ${n1} games for ${player.t}, so there is no "without him" sample yet. ${isQB ? 'A different quarterback will be running the offense, which his season numbers do not reflect.' : `Expect his ${h.league === 'nba' ? `${one(t.weight)} minutes` : 'touches'} to be spread around.`}`, extra);
+    }
+  }
+  // 4b. Quarterback today (NFL pass catchers): his numbers with this passer vs with others.
+  const qb = QB_DEPENDENT.has(marketKey) && player.p !== 'QB' ? likelyQB(h, live, player.t) : null;
+  if (qb && qb.p.id !== player.id) {
+    const same = games.filter((x) => x.team === player.t);
+    const withQ = same.filter((x) => qb.started.has(x.gi)), other = same.filter((x) => !qb.started.has(x.gi));
+    const how = `${qb.p.n} is the likely starter (inferred: he is the only ${player.t} quarterback with passing lines posted).`;
+    // Only worth a line when a real share of his games came with someone else throwing.
+    if (withQ.length && other.length >= Math.max(2, 0.3 * same.length)) {
+      const a = avgOf(withQ), b = avgOf(other), r = rel(a, b), hr = hitRate(withQ.map((x) => x.v), line);
+      const enough = withQ.length >= 5 && other.length >= 3; // a handful of games is noise
+      const trend = enough ? (r >= 0.08 ? 1 : r <= -0.08 ? -1 : 0) : 0, dir = confirmDir(trend, hr.hits, hr.misses);
+      add('qb', `${qb.p.n} at quarterback`, dir, 1.5, `${how} In ${withQ.length} games with him as the main passer this player averages ${one(a)} ${stat} vs ${one(b)} in ${other.length} with other quarterbacks, and went over ${line} in ${hr.hits} of ${hr.hits + hr.misses}.${enough ? '' : ' Too few games to lean on.'}${unconfirmed(trend, dir, hr.hits, hr.hits + hr.misses)}`);
+      // The same games would otherwise be counted twice through "<other quarterback> is out".
+      if (enough) for (const x of f) if (x.key.startsWith('out:') && x.pos === 'QB' && x.dir) { x.dir = 0; x.text += ' Counted once, under the quarterback reason.'; }
+    } else if (!withQ.length && same.length) {
+      row.newQB = qb.p.n;
+      add('qb', `${qb.p.n} at quarterback`, 0, 0, `${how} He has not been ${player.t}'s main passer in any of this player's games this season, so none of these numbers were put up with him.`);
     }
   }
   // 5. Opponent matchup.
@@ -316,35 +443,40 @@ export function factors(h, live, row, games) {
     add('matchup', `Matchup vs ${opp}`, q >= 0.75 ? 1 : q <= 0.25 ? -1 : 0, 1.5, `${opp} allows ${row.dvp[0]} ${stat} per game to ${h.cfg.dvp.bucketLabels[row.bucket].toLowerCase()} — ranked ${row.dvp[1]} of ${row.dvpTeams} (1 = stingiest).`);
   }
   // 6. History against this opponent.
-  if (row.vsOpp && row.vsOpp.hits + row.vsOpp.misses >= 2) {
-    const n = row.vsOpp.hits + row.vsOpp.misses;
-    add('h2h', `Earlier games vs ${opp}`, n >= 3 ? (row.vsOpp.rate >= 0.67 ? 1 : row.vsOpp.rate <= 0.33 ? -1 : 0) : 0, 0.5, `Over ${line} in ${row.vsOpp.hits} of ${n} meetings this season, averaging ${one(row.vsOpp.avg)}.`);
+  if (vsOpp && vsOpp.hits + vsOpp.misses >= 2) {
+    const n = vsOpp.hits + vsOpp.misses;
+    add('h2h', `Earlier games vs ${opp}`, n >= 3 ? (vsOpp.rate >= 0.67 ? 1 : vsOpp.rate <= 0.33 ? -1 : 0) : 0, 0.5, `Over ${line} in ${vsOpp.hits} of ${n} meetings this season, averaging ${one(vsOpp.avg)}.`);
   }
   // 7. Home / road.
-  if (row.split && row.split.hits + row.split.misses >= 5 && row.season.rate !== null) {
-    const d = row.split.rate - row.season.rate;
-    add('venue', row.isHome ? 'At home' : 'On the road', d >= 0.12 ? 1 : d <= -0.12 ? -1 : 0, 0.75, `${row.isHome ? 'Home' : 'Road'} games: over in ${row.split.hits} of ${row.split.hits + row.split.misses}, averaging ${one(row.split.avg)} (season ${one(seasonAvg)}).`);
+  if (split && split.hits + split.misses >= 5 && rec.rate !== null) {
+    const d = split.rate - rec.rate, n = split.hits + split.misses;
+    const trend = d >= 0.12 ? 1 : d <= -0.12 ? -1 : 0, dir = confirmDir(trend, split.hits, split.misses);
+    add('venue', row.isHome ? 'At home' : 'On the road', dir, 0.75, `${row.isHome ? 'Home' : 'Road'} games: over in ${split.hits} of ${n}, averaging ${one(split.avg)} (season ${one(seasonAvg)}).${trend && !dir ? ` ${trend > 0 ? 'Better' : 'Worse'} than his season rate, but still ${trend > 0 ? 'under' : 'over'} the line more often than not, so not counted for the ${side(trend)}.` : ''}`);
   }
   // 8. Blowout risk from the spread, with his own record in lopsided games.
   const B = BLOWOUT[h.league], o = game?.odds;
   if (B && o && o.spread !== null && Math.abs(o.spread) >= B.spread) {
     const fav = o.spread < 0 ? game.home : game.away, onFav = player.t === fav;
     const lop = games.filter((x) => isBlowout(h.league, x)), close = games.filter((x) => !isBlowout(h.league, x));
-    const a = avgOf(lop), b = avgOf(close);
-    let dir = lop.length >= 3 && b ? (rel(a, b) <= -0.08 ? -1 : rel(a, b) >= 0.08 ? 1 : 0) : 0;
+    const a = avgOf(lop), b = avgOf(close), hr = hitRate(lop.map((x) => x.v), line);
+    const trend = lop.length >= 3 && b ? (rel(a, b) <= -0.08 ? -1 : rel(a, b) >= 0.08 ? 1 : 0) : 0;
+    let dir = confirmDir(trend, hr.hits, hr.misses);
     let script = '';
     if (h.league === 'nba') script = onFav ? 'If it gets out of hand, starters on the favorite often sit the fourth quarter.' : 'If it gets out of hand, starters can be pulled early and bench players get the late minutes.';
     else {
       script = onFav ? 'Teams playing with a big lead run more and throw less late.' : 'Teams trailing big throw more and abandon the run.';
       if (lop.length < 3) dir = (onFav && RUSHING.has(marketKey)) || (!onFav && PASSING.has(marketKey)) ? 1 : (onFav && PASSING.has(marketKey)) || (!onFav && RUSHING.has(marketKey)) ? -1 : 0;
     }
-    add('blowout', 'Blowout risk', dir, 1, `${fav} is favored by ${Math.abs(o.spread)}. ${script}${lop.length ? ` In ${lop.length} games decided by ${B.margin}+ he averaged ${one(a)} vs ${one(b)} in closer games.` : ''}`);
+    add('blowout', 'Blowout risk', dir, 1, `${fav} is favored by ${Math.abs(o.spread)}. ${script}${lop.length ? ` In ${lop.length} games decided by ${B.margin}+ he averaged ${one(a)} vs ${one(b)} in closer games${lop.length >= 3 ? `, going over ${line} in ${hr.hits} of ${hr.hits + hr.misses}` : ''}.` : ''}`);
   }
-  // 9. Expected scoring environment from the game total.
+  // 9. Expected scoring environment from the game total: a reason only for scoring stats.
   if (o && o.total && h.league !== 'mlb') {
     const lg = (h._avgTotal ??= mean(h.games.map((g) => g.hs + g.as)));
     const r = rel(o.total, lg);
-    if (Math.abs(r) >= 0.04) add('total', 'Game total', r > 0 ? 1 : -1, 0.75, `The total is ${o.total}, ${r > 0 ? 'above' : 'below'} the league average of ${one(lg)} — the market expects ${r > 0 ? 'more' : 'less'} scoring than usual.`);
+    if (Math.abs(r) >= 0.04) {
+      const counts = TOTAL_MARKETS[h.league]?.has(marketKey);
+      add('total', 'Game total', counts ? (r > 0 ? 1 : -1) : 0, counts ? 0.5 : 0, `The total is ${o.total}, ${r > 0 ? 'above' : 'below'} the league average of ${one(lg)} — the market expects ${r > 0 ? 'more' : 'less'} scoring than usual.${counts ? '' : ` That bears on points and touchdowns; for ${stat} it is background, not a reason for either side.`}`);
+    }
   }
   // 10. Rest (NBA back-to-back).
   if (h.league === 'nba' && game) {
@@ -362,10 +494,21 @@ export function factors(h, live, row, games) {
     const p = row.mkt.over;
     add('market', 'Sportsbook price', p >= 0.54 ? 1 : p <= 0.46 ? -1 : 0, 1.5, `Priced ${row.mkt.o > 0 ? '+' : ''}${row.mkt.o} over / ${row.mkt.u > 0 ? '+' : ''}${row.mkt.u} under: the book's own estimate is ${Math.round(p * 100)}% over once its margin is removed.${Math.abs(p - 0.5) >= 0.04 ? ' A shaded price usually reflects news the history has not caught up with.' : ''}`);
   }
-  const open = row.lineRec?.open;
-  if (open && open.line !== null && open.line !== line) add('move', 'Line movement', line > open.line ? 1 : -1, 0.75, `Opened at ${open.line}, now ${line}. The line moved ${line > open.line ? 'up, so money came in on the over' : 'down, so money came in on the under'} — and the number is now ${line > open.line ? 'harder' : 'easier'} to clear.`);
+  // Line movement is context, never a reason for a side: every hit rate here is already
+  // measured against the current line, so "easier to clear" is counted in the record itself.
+  const mv = row.move ?? lineMove(row.lineRec?.open?.line, line);
+  if (mv) {
+    const by = Math.abs(mv.pct) < 0.01 ? 'under 1%' : `${mv.up ? '+' : '−'}${Math.round(Math.abs(mv.pct) * 100)}%`;
+    add('move', mv.sharp ? 'Sharp line move' : 'Line movement', 0, 0, `Opened at ${mv.open}, now ${line} (${by}). The hit rates on this page are already measured against the new number, so the move is not a reason for either side.${mv.sharp ? ` The sportsbook ${mv.up ? 'raised' : 'lowered'} what it expects from him by a lot, which usually follows news about his role or a teammate. His earlier games may not describe today's situation — find out what changed before trusting the ${mv.up ? 'low' : 'high'} hit rate it produces.` : ' A move this small is routine.'}`);
+  }
   // 13. His own health.
   if (row.injury) add('self', `Listed ${row.injury.status.toLowerCase()}`, 0, 0, `${row.injury.note} Confirm he is playing — and not limited — before betting.`);
+  // 14. Low-usage games left out of the record.
+  if (lowN) {
+    const all = row.season, lows = row.lowGames || [];
+    const recent = lows.some((x) => x.recent);
+    add('low', `${lowN} low-usage game${lowN > 1 ? 's' : ''} left out`, 0, 0, `${lows.map((x) => `${x.date} vs ${x.opp}: ${x.note.replace(/^Low-usage game: /, '')}`).join(' ')} ${lowN > 1 ? 'They say' : 'It says'} little about a normal game, so the record above leaves ${lowN > 1 ? 'them' : 'it'} out. Counting ${lowN > 1 ? 'them' : 'it'}, he is over ${line} in ${all.hits} of ${all.hits + all.misses}.${recent ? ' One of them was in his last two games — confirm he is healthy and in his usual role.' : ''}`);
+  }
 
   // Several absences usually describe the same situation (e.g. a backup now starting),
   // so only the strongest one counts at full weight.
@@ -373,7 +516,7 @@ export function factors(h, live, row, games) {
   for (const x of f.filter((y) => y.key.startsWith('out:') && y.dir).sort((a, b) => b.weight - a.weight)) { if (!firstOut) x.weight = 0.25; firstOut = false; }
   const score = f.reduce((s, x) => s + x.dir * x.weight, 0);
   const pro = f.filter((x) => x.dir > 0).length, con = f.filter((x) => x.dir < 0).length;
-  return { list: f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight), score, pro, con, verdict: score >= 1.5 ? 'over' : score <= -1.5 ? 'under' : 'none' };
+  return { list: f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight), score, pro, con, verdict: verdictOf(score) };
 }
 
 /**
@@ -385,8 +528,8 @@ export function factors(h, live, row, games) {
 export const SIZING_PRIOR = 40;
 export function bestBet(row) {
   const books = row.lineRec?.books || [];
-  const graded = row.season.hits + row.season.misses;
-  const pOver = (row.season.hits + SIZING_PRIOR * row.base) / (graded + SIZING_PRIOR);
+  const graded = row.rec.hits + row.rec.misses;
+  const pOver = (row.rec.hits + SIZING_PRIOR * row.base) / (graded + SIZING_PRIOR);
   let best = null;
   for (const q of books) {
     for (const [side, price, prob] of [['over', q.o, pOver], ['under', q.u, 1 - pOver]]) {
@@ -402,6 +545,7 @@ export function bestBet(row) {
     : graded < 12 ? 'too few games this season to trust the record'
     : why.list.some((x) => x.key === 'role') ? 'his playing time has changed, so the season record is stale'
     : why.list.some((x) => x.key === 'self') ? 'he is on the injury report'
+    : why.list.some((x) => x.swing) ? 'a key teammate is day-to-day and his numbers change without him'
     : why.verdict !== best.side ? 'the reasons do not line up behind this side'
     : l10 === null || (best.side === 'over' ? l10 < 0.5 : l10 > 0.5) ? 'his last 10 games point the other way'
     : null;
@@ -480,6 +624,7 @@ export function gameContext(h, player, marketKey, x, line) {
   }
   if (h.league === 'mlb' && player.group === 'bat') { const s = x.stats[h.groups.bat.idx.slot]; if (s) notes.push(`Batted ${s}${['', 'st', 'nd', 'rd'][s] || 'th'} in the order${x.started ? '' : ' (entered as a substitute)'}.`); }
   if (h.league === 'mlb' && player.group === 'pit' && !x.started) notes.push('Relief appearance.');
+  if (x.low) notes.unshift(`${x.low} Left out of the lean.`);
   if (g.t === 3) notes.push('Postseason game.');
   const s = (k) => x.stats[h.groups[player.group].idx[k]];
   let statLine;
@@ -491,7 +636,9 @@ export function gameContext(h, player, marketKey, x, line) {
 }
 
 /** The strongest plays for the strip at the top of a board. */
-export function topPlays(rows, n = 6) {
+const TOP_SKIP = new Set(['recLong', 'rushLong']); // one-play props: too swingy to headline
+export function topPlays(allRows, n = 6) {
+  const rows = allRows.filter((r) => !TOP_SKIP.has(r.marketKey));
   const staked = rows.filter((r) => r.bet?.units > 0).sort((a, b) => b.bet.units - a.bet.units || b.bet.ev - a.bet.ev);
   const pool = staked.length ? staked : rows.filter((r) => r.why.verdict !== 'none' && !r.reference).sort((a, b) => Math.abs(b.why.score) - Math.abs(a.why.score));
   const seen = new Set(), out = [];

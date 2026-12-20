@@ -194,3 +194,56 @@ export function scanMarket(lines) {
   middles.sort((x, y) => y.roi - x.roi || (y.window[1] - y.window[0]) - (x.window[1] - x.window[0]));
   return { arbs, middles };
 }
+
+// ---------------------------------------------------------------------------
+// Lean helpers (pure). Used by the "why" engine in data.js.
+// ---------------------------------------------------------------------------
+
+/** The single lean for a prop: the weighted reason score against a fixed threshold. */
+export const LEAN_THRESHOLD = 1.5;
+export function verdictOf(score, threshold = LEAN_THRESHOLD) {
+  return score >= threshold ? 'over' : score <= -threshold ? 'under' : 'none';
+}
+
+/**
+ * A trend ("he does less on the road", "his last 5 are down") is measured against the
+ * player's own average, not against the line. It may only count for a side when the
+ * games behind it did not clearly land on the OTHER side of the line: a dip that still
+ * cleared the line in 6 of 8 is not a reason to take the under.
+ * trend: +1 / -1 / 0. Returns the trend, or 0 when those games went the other way
+ * 60% of the time or more (the same bar the season record has to clear to count).
+ */
+export function confirmDir(trend, hits, misses, bar = 0.6) {
+  if (!trend) return 0;
+  const n = hits + misses;
+  if (n === 0) return 0;
+  const over = hits / n;
+  if (trend > 0) return 1 - over >= bar - 1e-9 ? 0 : 1;
+  return over >= bar - 1e-9 ? 0 : -1;
+}
+
+/**
+ * Line movement since the open. A move says the market changed its expectation; the
+ * current line already contains that, so a move is context, never a reason for a side.
+ * sharp = moved by 10% or more of the opening number.
+ */
+export function lineMove(open, line, sharpAt = 0.1) {
+  const o = num(open), l = num(line);
+  if (!Number.isFinite(o) || !Number.isFinite(l) || o === l || o <= 0) return null;
+  const pct = (l - o) / o;
+  return { open: o, line: l, up: l > o, pct, sharp: Math.abs(pct) >= sharpAt - 1e-9 };
+}
+
+/**
+ * Is this game too small a workload to say anything about a normal game?
+ * usage: this game's workload (pass attempts for a quarterback, targets + carries otherwise).
+ * typical: his median workload across the season.
+ * A quarterback who usually throws 15+ times: fewer than 10 attempts, or under 40% of typical.
+ * Anyone else who usually gets 4+ looks: a game with none at all.
+ */
+export function isLowUsage(kind, usage, typical) {
+  const u = num(usage), t = num(typical);
+  if (!Number.isFinite(u) || !Number.isFinite(t)) return false;
+  if (kind === 'qb') return t >= 15 && u < Math.max(10, 0.4 * t);
+  return t >= 4 && u === 0;
+}
