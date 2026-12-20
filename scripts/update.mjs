@@ -96,7 +96,7 @@ async function main() {
       const sources = [dk.lines.length ? 'DraftKings (via ESPN)' : null, extra.lines.length ? extra.source : null].filter(Boolean);
       const lines = { sources, updatedAt: new Date().toISOString(), oddsApi: { enabled: Boolean(process.env.ODDS_API_KEY), updatedAt: extra.updatedAt, remaining: extra.remaining, note: extra.note }, check: dk.check, lines: mergeLines(dk.lines, extra.lines) };
       if (dk.check) log(`  ${league} DraftKings props: ${dk.games} games, ${dk.lines.length} lines (over/under order check: ${dk.check.agree} agree, ${dk.check.disagree} disagree of ${dk.check.pairs} pairs; errors ${dk.errors})`);
-      if (dk.check?.disagree > Math.max(2, dk.check.agree * 0.05)) log(`  !! ${league}: over/under order check is failing — prices may be on the wrong side`);
+      if (dk.check && dk.check.disagree > Math.max(2, dk.check.agree * 0.05)) log(`  !! ${league}: over/under order check is failing — prices may be on the wrong side`);
       const last = r.history.games.at(-1);
       await writeJson(join(OUT, `${league}.json`), r.history);
       await writeJson(join(OUT, `${league}-live.json`), { league, generatedAt: new Date().toISOString(), state: r.history.state, season: r.history.season, ...r.live, lines });
