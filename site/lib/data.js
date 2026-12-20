@@ -726,6 +726,48 @@ export function gameContext(h, player, marketKey, x, line) {
   return { date: g.d, opp: x.opp, home: x.home, result: `${margin > 0 ? 'W' : margin < 0 ? 'L' : 'T'} ${mine}-${theirs}`, value: x.v, line, outcome: line === null || line === undefined ? null : x.v > line ? 'over' : x.v < line ? 'under' : 'push', label: h.marketByKey[marketKey].label, statLine, notes };
 }
 
+/**
+ * What one defense has given up at a position, game by game: for every game `opp` has
+ * played, the opposing players at this player's position and what each did in this stat.
+ * Returns null where "allowed to his position" does not mean anything for the stat.
+ * { opp, bucket, label, allowed, rank, teams, games: [{ gi, date, vs, home, top: [{ id, name, v }], total }], over, of }
+ * `over`/`of`: in how many of those games the leading player at the position beat `line`.
+ */
+export function opponentReport(h, player, marketKey, opp, line = null) {
+  const market = h.marketByKey[marketKey];
+  const bucket = bucketOf(h.league, player.group, player.p, player.p === 'SP');
+  if (!opp || !market || !bucket || !dvpApplies(h.league, player, market)) return null;
+  h._oppReport ||= {};
+  const key = `${opp}|${bucket}|${player.group}|${marketKey}`;
+  let games = h._oppReport[key];
+  if (!games) {
+    const byGame = new Map();
+    for (const p of h.players[player.group].values()) {
+      // His position per game: a baseball pitcher only counts in games he started.
+      if (h.league !== 'mlb' && bucketOf(h.league, p.group, p.p, false) !== bucket) continue;
+      for (const x of series(h, p, marketKey)) {
+        if (x.opp !== opp) continue;
+        if (h.league === 'mlb' && bucketOf(h.league, p.group, p.p, x.started) !== bucket) continue;
+        if (x.v === null || x.v === undefined) continue;
+        if (!byGame.has(x.gi)) byGame.set(x.gi, []);
+        byGame.get(x.gi).push({ id: p.id, name: p.n, v: x.v, group: p.group });
+      }
+    }
+    games = [...byGame].sort((a, b) => b[0] - a[0]).map(([gi, list]) => {
+      const g = h.games[gi];
+      list.sort((a, b) => b.v - a.v);
+      return { gi, date: g.d, vs: g.h === opp ? g.a : g.h, home: g.h === opp, top: list.slice(0, 3), total: Math.round(list.reduce((t, x) => t + x.v, 0) * 10) / 10 };
+    });
+    h._oppReport[key] = games;
+  }
+  const dvp = h.dvp[opp]?.b?.[bucket]?.[marketKey] || null;
+  const led = games.filter((g) => g.top.length);
+  return {
+    opp, bucket, label: h.cfg.dvp.bucketLabels[bucket], allowed: dvp ? dvp[0] : null, rank: dvp ? dvp[1] : null, teams: h.dvpTeams, games,
+    over: line === null ? null : led.filter((g) => g.top[0].v > line).length, of: led.length,
+  };
+}
+
 /** The strongest plays for the strip at the top of a board. */
 const TOP_SKIP = new Set(['recLong', 'rushLong']); // one-play props: too swingy to headline
 export function topPlays(allRows, n = 6) {

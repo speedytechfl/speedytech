@@ -244,3 +244,24 @@ test('a pick\'em line is tied to the game it was posted for', () => {
   assert.deepEqual(D.appLinesFor(live(at(96)), p, 'rec'), []);
   assert.deepEqual(D.appLinesFor(live(at(24)), p, 'rec'), [{ app: 'PrizePicks', line: 4.5 }]);
 });
+
+test('opponent report lists what the position did against that defense, game by game', () => {
+  const tds = [1, 3, 0, 2, 2];
+  const h = league(5, {
+    QB1: { pos: 'QB', games: tds.map((t, gi) => ({ gi, passAtt: 30, passTD: t })) },
+    QB2: { pos: 'QB', games: [{ gi: 1, passAtt: 4, passTD: 1 }] },
+    WR1: { pos: 'WR', games: tds.map((t, gi) => ({ gi, rec: 5, passTD: 9 })) },
+    Me: { pos: 'QB', team: 'ZZZ', games: [] },
+  });
+  h.dvp = { OPP: { b: { QB: { passTD: [1.8, 20] } } } };
+  const r = D.opponentReport(h, byName(h, 'Me'), 'passTD', 'OPP', 1.5);
+  assert.equal(r.games.length, 5);
+  assert.deepEqual(r.games.map((g) => g.gi), [4, 3, 2, 1, 0]); // most recent first
+  assert.deepEqual(r.games[3].top.map((t) => [t.name, t.v]), [['QB1', 3], ['QB2', 1]]); // same position only, best first
+  assert.equal(r.games[3].total, 4);
+  assert.equal(r.games[3].vs, 'AAA');
+  assert.deepEqual([r.over, r.of], [3, 5]); // the leading quarterback beat 1.5 in three of five
+  assert.deepEqual([r.allowed, r.rank, r.teams], [1.8, 20, 32]);
+  assert.equal(D.opponentReport(h, byName(h, 'Me'), 'passTD', null, 1.5), null);
+  assert.equal(D.opponentReport(h, byName(h, 'Me'), 'tackles', 'OPP', 1.5), null); // not a quarterback stat
+});
