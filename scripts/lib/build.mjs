@@ -9,7 +9,10 @@ export function rankAscending(entries) {
   return ranks;
 }
 
-export function buildHistory(leagueKey, { season, teams, games, positions = null, currentTeams = null }) {
+/** Participation lists are kept on games this recent (the track record keeps rows 14 days). */
+export const PART_DAYS = 21;
+
+export function buildHistory(leagueKey, { season, teams, games, positions = null, currentTeams = null, rosterStatus = null, now = Date.now() }) {
   const cfg = LEAGUES[leagueKey];
   const idx = Object.fromEntries(Object.entries(cfg.groups).map(([g, def]) => [g, statIndexOf(def)]));
   const players = new Map();
@@ -38,7 +41,11 @@ export function buildHistory(leagueKey, { season, teams, games, positions = null
         slot[m.key] = (slot[m.key] || 0) + (marketValue(m, idx[row.g], statRow) ?? 0);
       }
     }
-    return { id: g.id, d: g.date, t: g.type, h: g.home, a: g.away, hs: g.hs, as: g.as };
+    const out = { id: g.id, d: g.date, t: g.type, h: g.home, a: g.away, hs: g.hs, as: g.as };
+    // Recent games carry who played without a stat line (np.z) and who did not play (np.x),
+    // so the track record can grade a missing box-score line honestly. Older games do not need it.
+    if (g.part && now - Date.parse(g.date) < PART_DAYS * 86400000) out.np = { z: g.part.zero, x: g.part.dnp };
+    return out;
   });
 
   // Defense vs position: per-game average allowed, ranked across the league.
@@ -70,7 +77,10 @@ export function buildHistory(leagueKey, { season, teams, games, positions = null
     }
     delete p.pc;
     // Traded or signed since his last game: show him with the team he is on now.
+    // The roster is fetched today, so it is newer than any game: it wins over the team of his last game.
     if (currentTeams?.[p.id] && teams[currentTeams[p.id]]) p.t = currentTeams[p.id];
+    // Roster status when it is not plain "Active" (e.g. "Practice Squad"): he may not play.
+    if (rosterStatus?.[p.id]) p.rs = rosterStatus[p.id];
     groups[key.split(':')[0]].players.push(p);
   }
   for (const g of Object.values(groups)) g.players.sort((a, b) => a.n.localeCompare(b.n));

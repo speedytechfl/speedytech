@@ -3,12 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Free, self-hosted sports prop research board (NFL, NBA, MLB) built on public data.",
+  "description": "Research board for NFL, NBA and MLB player props: hit rates, matchups, injuries, pick'em app lines and a graded track record. Static site, built on public data.",
   "scripts": {
     "update": "node scripts/update.mjs",
     "test": "node --test test/*.test.mjs",
     "serve": "node scripts/serve.mjs",
-    "track": "node scripts/track.mjs"
+    "track": "node scripts/track.mjs",
+    "verify": "node scripts/verify.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=22"
+  }
 }

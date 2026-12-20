@@ -4,11 +4,21 @@
 // Rules (kept in one place so the page and this file never disagree):
 //  - A play is recorded once, keyed league|gameId|playerId|marketKey, and never rewritten
 //    except to attach its grade. If the line moves later, the recorded line stays.
-//  - Plays are only recorded for games that have not started.
-//  - Grading reads the finished game from the league's history file.
+//  - Plays are only recorded for games that have not started (checked against the clock, not
+//    against the feed's game state), and never from a board file more than 6 hours old.
+//  - Grading reads the finished game from the league's history file, matched by game id,
+//    and never happens before the recorded start time.
+//  - Push (landed exactly on the line): counted apart, not a win or a loss.
+//  - Void (left out of accuracy): the player did not play; a listed starting pitcher did not
+//    start; the game was postponed (played more than 36 hours from the recorded time, or no
+//    final a week later); or, NFL only, he has no box-score line and ESPN's game roster could
+//    not confirm whether he played.
+//  - NFL: the box score lists only players with a stat. A player with no line whom ESPN's game
+//    roster shows as having played is graded as 0 (what a sportsbook does); one it shows as
+//    "did not play" is void.
 //  - Full play rows are kept for ROW_DAYS (always while ungraded). Older graded rows are
 //    first folded into per-day counters (`daily`), so all-time accuracy never loses history.
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import * as M from '../../site/lib/markets.js';
 import { bookRows, topPlays } from '../../site/lib/data.js';
@@ -36,6 +46,10 @@ export const BREAK_EVEN = 0.542;
 const SKIP_MARKETS = new Set(['recLong', 'rushLong']);
 /** A game that never shows up as final this long after its start is graded void. */
 const MISSING_AFTER_MS = 7 * 86400000;
+/** A game finally played this far from the time the pick was made for is a different bet: void. */
+export const MOVED_MS = 36 * 3600000;
+/** Board files older than this are not used to record new picks (the update for that league is failing). */
+export const MAX_LIVE_AGE_MS = 6 * 3600000;
 
 export const PAYOUT_NOTE = 'ASSUMED PrizePicks 6-pick payouts: Flex 6/6 = 25x, 5/6 = 2x, 4/6 = 0.4x, otherwise 0; Power 6/6 = 37.5x, otherwise 0. PrizePicks changes its payout tables (and can lower them for popular picks), so treat these as estimates. Entries with a push or a player who did not play are marked "needs manual check": PrizePicks shrinks those entries and the reduced payout is not guessed here.';
 export const FLEX6 = { 6: 25, 5: 2, 4: 0.4 };
@@ -46,6 +60,7 @@ export const REASON_NAMES = {
   season: 'Season record', form: 'Recent form', role: 'Playing time', out: 'Teammate out', qb: 'Quarterback today',
   matchup: 'Matchup', h2h: 'Past games vs opponent', venue: 'Home / road', blowout: 'Blowout risk', total: 'Game total',
   rest: 'Back-to-back', weather: 'Weather', market: 'Sportsbook price', move: 'Line move', self: 'Own injury', low: 'Low-usage games',
+  thin: 'Thin record',
 };
 export const reasonId = (key) => String(key || '').split(':')[0];
 export const STRENGTHS = ['1.5-2.5', '2.5-4', '4+'];
@@ -250,43 +265,66 @@ const compact = (p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v 
 // ---------------------------------------------------------------------------
 /**
  * A player's result in one game from a hydrated history.
- * { state: 'pending' } — game not final yet; { state: 'void', note } — did not play;
- * { state: 'final', value }.
+ * { state: 'pending' } — game not final yet;
+ * { state: 'void', note } — did not play, or cannot be confirmed (the note says which);
+ * { state: 'final', value, note? } — the note is set when the value is a confirmed zero
+ *   (NFL: he played but has no box-score line).
+ * `start` (the time the pick was recorded for) is optional: when given, a game that was
+ * finally played more than MOVED_MS away from it is void (postponed or rescheduled).
  */
-export function actualValue(h, { playerId, marketKey, gameId, group }) {
+export function actualValue(h, { playerId, marketKey, gameId, group, start }) {
   const gi = h.gameIndexById?.get(String(gameId));
   if (gi === undefined) return { state: 'pending' };
+  const game = h.games[gi];
   const market = h.marketByKey[marketKey];
-  if (!market) return { state: 'void', note: `unknown market ${marketKey}` };
+  if (!market) return { state: 'void', note: `Unknown market ${marketKey}.` };
+  const planned = Date.parse(start || ''), played = Date.parse(game.d || '');
+  if (Number.isFinite(planned) && Number.isFinite(played) && Math.abs(played - planned) > MOVED_MS) {
+    return { state: 'void', note: 'Game was postponed or rescheduled: it was not played at the time this pick was made for.' };
+  }
   const grp = h.groups[group || market.group];
   const player = h.players[group || market.group]?.get(String(playerId));
   const row = player?.g.find((r) => r[0] === gi);
-  if (!row) return { state: 'void', note: 'No box-score line for him in this game: he did not play, or (NFL) recorded no stat at all. Check manually.' };
+  if (!row) {
+    const id = String(playerId);
+    if (h.league !== 'nfl') return { state: 'void', note: 'Did not play (no box-score line for him in this game).' };
+    // NFL box scores list only players who recorded a stat. ESPN's game roster settles it.
+    const np = game.np;
+    if (np?.z?.includes(id)) return { state: 'final', value: marketValue(market, grp.idx, grp.stats.map(() => 0)) ?? 0, note: 'Played but recorded no stat (per ESPN\'s game roster): graded as 0.' };
+    if (np?.x?.includes(id)) return { state: 'void', note: 'Did not play (inactive, or dressed and never entered the game).' };
+    if (np) return { state: 'void', note: 'Did not play (not on the game-day roster).' };
+    return { state: 'void', unconfirmed: true, note: 'Not confirmed: no box-score line, and the game roster that says whether he played was unavailable. Either he did not play (void) or he played and recorded nothing (0). Check by hand.' };
+  }
   if (market.group === 'pit' && (player.p === 'SP') && row[2] !== 1) return { state: 'void', note: 'Did not start (sportsbooks void pitcher props when the listed starter does not start).' };
   const value = marketValue(market, grp.idx, row.slice(3));
   if (value === null) return { state: 'void', note: 'Stat missing from the box score.' };
   return { state: 'final', value };
 }
 
-/** Grade (or re-grade, for stat corrections) every play whose game is final. */
+/**
+ * Grade (or re-grade, for stat corrections) every play whose game is final.
+ * Only the grade fields change: result, actual, profit, note, gradedAt. The pick itself
+ * (line, side, price, stake, start) is never rewritten.
+ */
 export function gradePlays(plays, histories, now = Date.now()) {
   let graded = 0;
   const out = plays.map((p) => {
     const h = histories[p.league];
     if (!h) return p;
+    if (Date.parse(p.start) > now) return p; // nothing is graded before its recorded start
     const a = actualValue(h, p);
     let next;
     if (a.state === 'pending') {
       if (p.result !== 'pending') return p; // keep an earlier grade if the game drops out of the file
       if (now - Date.parse(p.start) < MISSING_AFTER_MS) return p;
-      next = { result: 'void', actual: null, profit: 0, note: 'No final result found a week after the scheduled start (postponed or missing).' };
+      next = { result: 'void', actual: null, profit: 0, note: 'No final result a week after the scheduled start (postponed, cancelled or missing from the feed).' };
     } else if (a.state === 'void') {
       next = { result: 'void', actual: null, profit: 0, note: a.note };
     } else {
       const result = gradeValue(p.side, p.line, a.value);
-      next = { result, actual: a.value, profit: profitOf(result, p.units, p.price), note: null };
+      next = { result, actual: a.value, profit: profitOf(result, p.units, p.price), note: a.note || null };
     }
-    if (p.result === next.result && p.actual === next.actual && p.profit === next.profit) return p;
+    if (p.result === next.result && p.actual === next.actual && p.profit === next.profit && (p.note || null) === (next.note || null)) return p;
     graded++;
     return { ...p, ...next, gradedAt: new Date(now).toISOString() };
   });
@@ -473,9 +511,10 @@ export function gradeEntry(entry, league, histories) {
   const legs = entry.legs.map((l) => {
     const leg = { player: l.player, playerId: String(l.playerId), team: l.team || null, opp: l.opp || null, gameId: String(l.gameId), marketKey: l.marketKey, market: l.market || l.marketKey, line: l.line, side: l.side, result: 'pending', actual: null, note: null };
     if (!h) return { ...leg, note: `No ${league || 'league'} history loaded.` };
-    const a = actualValue(h, leg);
+    if (!['over', 'under'].includes(leg.side) || !Number.isFinite(leg.line)) return { ...leg, result: 'void', note: 'Leg has no usable line or side.' };
+    const a = actualValue(h, { ...leg, start: l.start || null });
     if (a.state === 'void') return { ...leg, result: 'void', note: a.note };
-    if (a.state === 'final') return { ...leg, actual: a.value, result: gradeValue(leg.side, leg.line, a.value) };
+    if (a.state === 'final') return { ...leg, actual: a.value, result: gradeValue(leg.side, leg.line, a.value), note: a.note || null };
     return leg;
   });
   const count = (r) => legs.filter((l) => l.result === r).length;
@@ -508,7 +547,12 @@ export async function gradeEntryFiles(picksDir, histories) {
 // One full run: read data files, record, grade, fold, write track.json.
 // ---------------------------------------------------------------------------
 export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = Object.keys(LEAGUES), log = () => {}, maxBytes = MAX_BYTES }) {
-  const prevFile = await readJson(join(dataDir, 'track.json'));
+  // A ledger that exists but cannot be read must stop the run: starting over would erase history.
+  let prevFile = null;
+  try { prevFile = JSON.parse(await readFile(join(dataDir, 'track.json'), 'utf8')); } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error(`track.json exists but cannot be read (${err.message}); left untouched`);
+  }
+  if (prevFile && (typeof prevFile !== 'object' || (prevFile.plays !== undefined && !Array.isArray(prevFile.plays)))) throw new Error('track.json is not a ledger; left untouched');
   let plays = mergeLedger((prevFile?.plays || []).map(migratePlay).filter(Boolean), []);
   const daily = prevFile?.daily && typeof prevFile.daily === 'object' ? prevFile.daily : {};
   const histories = {}, recorded = {};
@@ -519,6 +563,8 @@ export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = 
     histories[lg] = h;
     const liveRaw = await readJson(join(dataDir, `${lg}-live.json`));
     if (!liveRaw) { recorded[lg] = 0; continue; }
+    const age = now - Date.parse(liveRaw.generatedAt || '');
+    if (Number.isFinite(age) && age > MAX_LIVE_AGE_MS) { recorded[lg] = 0; log(`track: ${lg}: board file is ${Math.round(age / 3600000)}h old, no new picks recorded from it`); continue; }
     try {
       const rows = bookRows(h, hydrateLive(liveRaw));
       const r = recordPlays(plays, suggestedPlays(lg, rows, now), now);
@@ -537,8 +583,8 @@ export async function runTrack({ dataDir, picksDir, now = Date.now(), leagues = 
     schema: SCHEMA,
     rules: {
       recorded: `Every over/under call on the board, for games not yet started, saved once (a later line move does not change it). Kinds: staked = a suggested stake at a real price; top = in the Top plays strip or weighed reasons of ${STRONG_SCORE}+; lean = every other call. Never recorded: reference lines, longest reception/rush, stats outside the player's position.`,
-      graded: 'Win/loss/push against the saved line using the final box score. Void = no box-score line for the player (did not play; in the NFL also a player who recorded no stat at all) or a listed starting pitcher who did not start.',
-      accuracy: `Accuracy = wins ÷ (wins + losses); pushes and voids are left out. Ranges are Wilson 95% intervals. Under ${ENOUGH} graded picks = too few to judge. 50% is a coin flip; a 6-pick flex needs about ${Math.round(BREAK_EVEN * 1000) / 10}% per leg to break even (assumed payouts). Units and ROI count staked plays only.`,
+      graded: 'Win, loss or push against the saved line, from the final box score of that exact game. Push = landed exactly on the line. Void = the player did not play, a listed starting pitcher did not start, or the game was postponed (not played within 36 hours of its scheduled time, or no final a week later). NFL box scores list only players with a stat: a player with no line whom ESPN\'s game roster shows as having played is graded as 0; if that roster is unavailable the pick is void and its note says it could not be confirmed.',
+      accuracy: `Accuracy = wins ÷ (wins + losses); pushes and voids are left out (they are counted and shown separately). Ranges are Wilson 95% intervals. Under ${ENOUGH} graded picks = too few to judge. 50% is a coin flip; a 6-pick flex needs about ${Math.round(BREAK_EVEN * 1000) / 10}% per leg to break even (assumed payouts). Units and ROI count staked plays only.`,
       storage: `Full rows are kept ${ROW_DAYS} days (always while ungraded); older graded rows are folded into daily counters, so all-time numbers keep every pick.`,
     },
     breakEven: BREAK_EVEN,

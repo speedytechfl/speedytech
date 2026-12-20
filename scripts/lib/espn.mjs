@@ -7,6 +7,7 @@ const PATHS = { nba: 'basketball/nba', nfl: 'football/nfl', mlb: 'baseball/mlb' 
 // Season types that count: 2 regular season, 3 postseason, 5 play-in.
 const COUNTED_TYPES = new Set([2, 3, 5]);
 const DAY = 86400000;
+const CORE = 'https://sports.core.api.espn.com/v2/sports';
 
 const url = (league, path) => `${BASE}/${PATHS[league]}/${path}`;
 const num = (v) => { const n = Number(v); return v === '' || v === null || v === undefined || !Number.isFinite(n) ? 0 : n; };
@@ -18,6 +19,7 @@ export async function fetchTeams(league) {
   for (const { team: t } of d.sports[0].leagues[0].teams) {
     teams[t.abbreviation] = { id: String(t.id), abbr: t.abbreviation, name: t.displayName, short: t.shortDisplayName || t.name, color: t.color || null, logo: t.logos?.[0]?.href || null };
   }
+  if (Object.keys(teams).length < 28) throw new Error(`${league}: team list has ${Object.keys(teams).length} teams (expected 30+)`);
   return teams;
 }
 
@@ -209,6 +211,32 @@ function nflRows(box, sideOf, statKeys) {
   return [...byId.values()];
 }
 
+/**
+ * Who took the field (NFL). The box score lists only players who recorded a stat, so a
+ * missing line can mean "inactive" or "played and did nothing". ESPN's game roster says
+ * which: `didNotPlay` is set for inactives and for players who dressed but never entered.
+ * Returns { zero: [ids who played without a stat line], dnp: [ids who did not play] },
+ * or null when the roster could not be read (the grader then says so instead of guessing).
+ */
+export async function fetchParticipation(league, gameId, competitors, rowIds) {
+  if (league !== 'nfl' || !competitors?.length) return null;
+  try {
+    const zero = [], dnp = [];
+    for (const c of competitors) {
+      const r = await getJson(`${CORE}/football/leagues/nfl/events/${gameId}/competitions/${gameId}/competitors/${c.team.id}/roster?limit=200`, { retries: 2 });
+      if (!Array.isArray(r.entries) || r.entries.length < 30) return null; // not a full game roster
+      if (!r.entries.some((e) => typeof e.didNotPlay === 'boolean')) return null; // field gone: do not guess
+      for (const e of r.entries) {
+        const id = String(e.playerId ?? '');
+        if (!id) continue;
+        if (e.didNotPlay === true) dnp.push(id);
+        else if (e.didNotPlay === false && !rowIds.has(id)) zero.push(id);
+      }
+    }
+    return { zero, dnp };
+  } catch { return null; }
+}
+
 export async function fetchGame(league, game, statKeys) {
   const d = await getJson(url(league, `summary?event=${game.id}`));
   const comp = d.header?.competitions?.[0];
@@ -216,7 +244,8 @@ export async function fetchGame(league, game, statKeys) {
   for (const c of comp?.competitors || []) sideOf[c.team.abbreviation] = c.homeAway === 'home' ? 1 : 0;
   const rows = league === 'nba' ? nbaRows(d.boxscore || {}, sideOf) : nflRows(d.boxscore || {}, sideOf, statKeys);
   const score = (ha) => { const c = comp?.competitors.find((x) => x.homeAway === ha); return c ? num(c.score) : null; };
-  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, fetchedAt: Date.now() };
+  const part = rows.length ? await fetchParticipation(league, game.id, comp?.competitors, new Set(rows.map((r) => r.id))) : null;
+  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, part, fetchedAt: Date.now() };
 }
 
 // ---- slate, rosters, injuries --------------------------------------------
@@ -243,13 +272,27 @@ export async function fetchRosters(league, teams, cacheDir, playedIds = [], maxA
   const path = join(cacheDir, league, 'rosters-v2.json');
   let c = (await readJson(path)) || { at: 0, pos: {}, team: {}, looked: {} };
   if (Date.now() - c.at >= maxAgeMs) {
-    const team = {}, pos = { ...c.pos };
-    await pool(Object.values(teams), 6, async (t) => {
-      const d = await getJson(url(league, `teams/${t.id}/roster`));
-      const list = Array.isArray(d.athletes) && d.athletes[0]?.items ? d.athletes.flatMap((g) => g.items) : d.athletes || [];
-      for (const a of list) { if (!a?.id) continue; team[String(a.id)] = t.abbr; if (a.position?.abbreviation) pos[String(a.id)] = a.position.abbreviation; }
-    });
-    c = { at: Date.now(), pos, team, looked: c.looked || {} };
+    try {
+      const team = {}, pos = { ...c.pos }, status = {};
+      await pool(Object.values(teams), 6, async (t) => {
+        const d = await getJson(url(league, `teams/${t.id}/roster`));
+        const list = Array.isArray(d.athletes) && d.athletes[0]?.items ? d.athletes.flatMap((g) => g.items) : d.athletes || [];
+        for (const a of list) {
+          if (!a?.id) continue;
+          team[String(a.id)] = t.abbr;
+          if (a.position?.abbreviation) pos[String(a.id)] = a.position.abbreviation;
+          // Anything but plainly active (practice squad, injured reserve, suspended...) is worth showing.
+          const st = a.status?.name || a.status?.type || '';
+          if (st && !/^active$/i.test(st)) status[String(a.id)] = st;
+        }
+      });
+      // An empty answer is a broken feed, not thirty empty teams: keep what we had.
+      if (Object.keys(team).length < Object.keys(teams).length * 5) throw new Error('rosters came back nearly empty');
+      c = { at: Date.now(), pos, team, status, looked: c.looked || {} };
+    } catch (err) {
+      if (!c.at) throw err; // nothing cached to fall back on
+      console.log(`  ! ${league} rosters: ${err.message} (using the copy from ${new Date(c.at).toISOString()})`);
+    }
   }
   const core = { nba: 'basketball/leagues/nba', nfl: 'football/leagues/nfl' }[league];
   const missing = playedIds.filter((id) => !c.pos[id] && !c.looked[id]);
@@ -261,7 +304,7 @@ export async function fetchRosters(league, teams, cacheDir, playedIds = [], maxA
     } catch (err) { if (err.status === 404) c.looked[id] = 1; }
   });
   await writeJson(path, c);
-  return { pos: c.pos, team: c.team };
+  return { pos: c.pos, team: c.team, status: c.status || {}, at: c.at };
 }
 
 export async function fetchInjuries(league) {

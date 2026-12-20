@@ -5,26 +5,37 @@ import { dirname } from 'node:path';
 const UA = 'speedy-sports-props/1.0 (personal stats dashboard)';
 export const stats = { requests: 0, bytes: 0, retries: 0 };
 
+/** Never let a key that travels in a URL reach a log line or a published file. */
+export const redact = (s) => String(s ?? '').replace(/(api_?key|token|secret)=[^&\s"']+/gi, '$1=***');
+
+/** How long to wait before attempt n+1: exponential, or the server's Retry-After (capped). */
+export function backoffMs(attempt, retryAfter = null) {
+  const base = 500 * 2 ** attempt + Math.random() * 250;
+  const asked = Number(retryAfter);
+  return Number.isFinite(asked) && asked > 0 ? Math.min(Math.max(base, asked * 1000), 20000) : base;
+}
+
 export async function getJson(url, { retries = 4, timeoutMs = 30000, headers = {}, wantHeaders = false } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       stats.requests++;
       const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeoutMs) });
-      if (res.status === 404) { const e = new Error(`404 ${url}`); e.status = 404; throw e; }
-      if (res.status === 401 || res.status === 403 || res.status === 422) { const e = new Error(`${res.status} ${url.replace(/apiKey=[^&]+/, 'apiKey=***')}: ${(await res.text()).slice(0, 200)}`); e.status = res.status; throw e; }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (res.status === 404) { const e = new Error(`404 ${redact(url)}`); e.status = 404; throw e; }
+      if (res.status === 401 || res.status === 403 || res.status === 422) { const e = new Error(redact(`${res.status} ${url}: ${(await res.text()).slice(0, 200)}`)); e.status = res.status; e.headers = res.headers; throw e; }
+      if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.retryAfter = res.headers.get('retry-after'); throw e; } // 429 and 5xx: retried below
       const text = await res.text();
       stats.bytes += text.length;
-      const json = JSON.parse(text);
+      let json;
+      try { json = JSON.parse(text); } catch { throw new Error(`not JSON (${text.length} bytes)`); }
       return wantHeaders ? { json, headers: res.headers } : json;
     } catch (err) {
       lastErr = err;
       if (err.status) throw err; // definitive answers are not retried
-      if (attempt < retries) { stats.retries++; await new Promise((r) => setTimeout(r, 500 * 2 ** attempt + Math.random() * 250)); }
+      if (attempt < retries) { stats.retries++; await new Promise((r) => setTimeout(r, backoffMs(attempt, err.retryAfter))); }
     }
   }
-  throw new Error(`GET ${url.replace(/apiKey=[^&]+/, 'apiKey=***')} failed after ${retries + 1} attempts: ${lastErr?.message}`);
+  throw new Error(redact(`GET ${url} failed after ${retries + 1} attempts: ${lastErr?.message}`));
 }
 
 /** Run fn over items with at most `limit` in flight. Preserves order. */

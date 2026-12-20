@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   americanToDecimal, gradeValue, profitOf, hydrateHistory, actualValue, gradePlays, recordPlays,
-  suggestedPlays, mergeLedger, summarize, foldOld, migratePlay, stat, dimsOf, calBucket, gradeEntry, playKey, runTrack,
+  suggestedPlays, mergeLedger, summarize, foldOld, migratePlay, stat, dimsOf, calBucket, gradeEntry, playKey, runTrack, MOVED_MS,
 } from '../scripts/lib/track.mjs';
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const LATER = '2026-12-20T18:00Z';
+const AFTER = Date.parse('2026-12-20T22:30Z'); // G2 is over: grading happens here
 
 // A tiny NFL history: two finished games. Q played both (G2: 200 pass yds, 1 TD, 12 rush yds); W missed G2.
 function nflHistory() {
@@ -75,14 +76,14 @@ test('gradePlays: win/loss/push/void for over and under with unit profit', () =>
   plays.push(play({ playerId: 'W', marketKey: 'rec', side: 'over', line: 4.5, price: -110, units: 1 })); // did not play -> void
   plays.push(play({ marketKey: 'rushYds', side: 'over', line: 9.5, price: 150, units: 1 })); // 12 -> win at +150
   plays.push(play({ gameId: 'G9', marketKey: 'passAtt' })); // not final -> pending
-  const { plays: g, graded } = gradePlays(plays, { nfl: h }, NOW);
+  const { plays: g, graded } = gradePlays(plays, { nfl: h }, AFTER);
   assert.equal(graded, 5);
   assert.deepEqual(g.map((p) => p.result), ['win', 'loss', 'push', 'void', 'win', 'pending']);
   assert.deepEqual(g.map((p) => p.profit), [0.9091, -0.5, 0, 0, 1.5, null]);
   assert.equal(g[0].actual, 200);
   assert.equal(g[3].actual, null);
   // Running again changes nothing.
-  assert.equal(gradePlays(g, { nfl: h }, NOW).graded, 0);
+  assert.equal(gradePlays(g, { nfl: h }, AFTER).graded, 0);
 });
 
 test('a play whose game never shows up is voided after a week, not before', () => {
@@ -331,7 +332,7 @@ test('runTrack merges with the previous track.json and grades picks files', asyn
   const prev = play({ line: 225.5 });
   await writeFile(join(data, 'track.json'), JSON.stringify({ plays: [prev] }));
   await writeFile(join(picks, '2026-12-20-nfl-test.json'), JSON.stringify({ slate: 'NFL test', entries: [{ name: 'A', legs: [{ player: 'Q', playerId: 'Q', gameId: 'G2', marketKey: 'passYds', line: 190.5, side: 'over' }] }] }));
-  const { out } = await runTrack({ dataDir: data, picksDir: picks, now: NOW, leagues: ['nfl'] });
+  const { out } = await runTrack({ dataDir: data, picksDir: picks, now: AFTER, leagues: ['nfl'] });
   assert.equal(out.plays.length, 1);
   assert.equal(out.plays[0].result, 'win');
   assert.equal(out.summary.overall.units.unitsWon, 0.91);
@@ -341,4 +342,234 @@ test('runTrack merges with the previous track.json and grades picks files', asyn
   assert.equal(out.entries[0].status, 'needs manual check'); // 1-leg entry: no assumed table applies
   const onDisk = JSON.parse(await readFile(join(data, 'track.json'), 'utf8'));
   assert.equal(onDisk.plays[0].key, prev.key);
+});
+
+// ---------------------------------------------------------------------------
+// Honest grading: each awkward case, one test.
+// ---------------------------------------------------------------------------
+
+// Same history, with ESPN's game roster for G2: W played without a stat, B (a backup) did not play.
+function nflHistoryWithRoster() {
+  const h = nflHistory();
+  h.games[1].np = { z: ['W', 'LINEMAN'], x: ['B'] };
+  return h;
+}
+
+test('nothing is graded before its recorded start, even if a "final" shows up early', () => {
+  const h = nflHistory();
+  const p = play({ side: 'under', line: 225.5 });
+  const early = gradePlays([p], { nfl: h }, NOW); // NOW is six hours before kickoff
+  assert.equal(early.graded, 0);
+  assert.equal(early.plays[0].result, 'pending');
+  assert.equal(gradePlays([p], { nfl: h }, AFTER).plays[0].result, 'win');
+});
+
+test('a recorded pick is never rewritten: grading touches only the grade fields', () => {
+  const h = nflHistory();
+  const p = play({ side: 'under', line: 225.5, price: -110, units: 1, recordedAt: '2026-12-20T11:00:00.000Z' });
+  const frozen = JSON.parse(JSON.stringify(p));
+  // After kickoff the board shows a different line and side for the same player and market.
+  const late = suggestedPlays('nfl', [boardRow({ line: 180.5, bet: { units: 2, side: 'over', price: 150, book: 'Other', prob: 0.7, ev: 0.3 } })], AFTER);
+  assert.equal(late.length, 0); // started games are not even candidates
+  const forced = [play({ line: 180.5, side: 'over', price: 150, units: 2 })]; // same key, hand-built
+  const rec = recordPlays([p], forced, AFTER);
+  assert.equal(rec.added, 0);
+  const g = gradePlays(rec.plays, { nfl: h }, AFTER).plays[0];
+  const grade = new Set(['result', 'actual', 'profit', 'note', 'gradedAt']);
+  for (const k of Object.keys(frozen)) if (!grade.has(k)) assert.deepEqual(g[k], frozen[k], `field ${k} changed`);
+  assert.equal(g.result, 'win');
+  assert.deepEqual(p, frozen); // the input row itself was not mutated
+});
+
+test('a brand-new pick for a game that has started is refused, whatever the feed says its state is', () => {
+  // The feed still says "pre" (stale file) but the clock says the game began an hour ago.
+  const stale = boardRow({ game: { id: 'G2', date: LATER, state: 'pre', home: 'AAA', away: 'CCC' } });
+  const now = Date.parse(LATER) + 3600000;
+  assert.equal(suggestedPlays('nfl', [stale], now).length, 0);
+  // Exactly at kickoff counts as started.
+  assert.equal(suggestedPlays('nfl', [stale], Date.parse(LATER)).length, 0);
+  assert.equal(suggestedPlays('nfl', [stale], Date.parse(LATER) - 1000).length, 1);
+  // A feed that says the game is live is believed even if the clock disagrees.
+  assert.equal(suggestedPlays('nfl', [boardRow({ game: { id: 'G2', date: LATER, state: 'in' } })], NOW).length, 0);
+  assert.equal(suggestedPlays('nfl', [boardRow({ lineRec: { gid: 'G2', start: LATER, live: true } })], NOW).length, 0);
+  // No start time at all: not recorded.
+  assert.equal(suggestedPlays('nfl', [boardRow({ lineRec: { gid: 'G2' }, game: { id: 'G2', state: 'pre' } })], NOW).length, 0);
+});
+
+test('right game: the same player and stat in two games are graded from the game on the pick', () => {
+  const h = nflHistory();
+  const g1 = actualValue(h, { playerId: 'Q', marketKey: 'passYds', gameId: 'G1' });
+  const g2 = actualValue(h, { playerId: 'Q', marketKey: 'passYds', gameId: 'G2' });
+  assert.deepEqual([g1.value, g2.value], [250, 200]);
+  const picks = [play({ gameId: 'G1', start: '2026-12-13T18:00Z', side: 'over', line: 225.5 }), play({ gameId: 'G2', side: 'over', line: 225.5 })];
+  assert.deepEqual(gradePlays(picks, { nfl: h }, AFTER).plays.map((p) => [p.actual, p.result]), [[250, 'win'], [200, 'loss']]);
+});
+
+test('right stat: single stats and combined stats read the columns their market names', () => {
+  const h = nflHistory();
+  const v = (marketKey) => actualValue(h, { playerId: 'Q', marketKey, gameId: 'G2' }).value;
+  assert.equal(v('passYds'), 200);
+  assert.equal(v('passTD'), 1);
+  assert.equal(v('rushYds'), 12);
+  assert.equal(v('passRushYds'), 212);
+  assert.equal(v('rushRecYds'), 12);
+  assert.equal(actualValue(h, { playerId: 'Q', marketKey: 'nope', gameId: 'G2' }).state, 'void');
+});
+
+test('push: landing exactly on the line is a push for both sides, no units move, accuracy ignores it', () => {
+  const h = nflHistory();
+  const picks = [play({ side: 'over', line: 200, units: 1 }), play({ marketKey: 'passTD', side: 'under', line: 1, units: 2 })];
+  const g = gradePlays(picks, { nfl: h }, AFTER).plays;
+  assert.deepEqual(g.map((p) => [p.result, p.profit]), [['push', 0], ['push', 0]]);
+  const a = summarize(g, {}, AFTER).overall.all;
+  assert.deepEqual([a.wins, a.losses, a.pushes, a.n, a.accuracy], [0, 0, 2, 0, null]);
+});
+
+test('NFL, no box-score line, roster says he played: graded as 0 with a note', () => {
+  const h = nflHistoryWithRoster();
+  const a = actualValue(h, { playerId: 'W', marketKey: 'rec', gameId: 'G2' });
+  assert.equal(a.state, 'final');
+  assert.equal(a.value, 0);
+  assert.match(a.note, /recorded no stat/);
+  const g = gradePlays([play({ playerId: 'W', marketKey: 'rec', side: 'under', line: 2.5 }), play({ playerId: 'W', marketKey: 'recYds', side: 'over', line: 20.5 })], { nfl: h }, AFTER).plays;
+  assert.deepEqual(g.map((p) => [p.result, p.actual]), [['win', 0], ['loss', 0]]);
+  assert.match(g[0].note, /graded as 0/);
+});
+
+test('NFL, no box-score line, roster says he did not play: void', () => {
+  const h = nflHistoryWithRoster();
+  const a = actualValue(h, { playerId: 'B', marketKey: 'passYds', gameId: 'G2' });
+  assert.equal(a.state, 'void');
+  assert.match(a.note, /Did not play/);
+  assert.ok(!a.unconfirmed);
+  // Not on the game roster at all (released, practice squad): also a confirmed did-not-play.
+  assert.match(actualValue(h, { playerId: 'GONE', marketKey: 'passYds', gameId: 'G2' }).note, /not on the game-day roster/);
+  const g = gradePlays([play({ playerId: 'B', units: 1 })], { nfl: h }, AFTER).plays[0];
+  assert.deepEqual([g.result, g.actual, g.profit], ['void', null, 0]);
+});
+
+test('NFL, no box-score line and no roster: void, and the note says it is not confirmed', () => {
+  const h = nflHistory(); // no np on the game
+  const a = actualValue(h, { playerId: 'W', marketKey: 'rec', gameId: 'G2' });
+  assert.equal(a.state, 'void');
+  assert.equal(a.unconfirmed, true);
+  assert.match(a.note, /Not confirmed/);
+  // When the roster arrives on a later update the same pick is re-graded.
+  const first = gradePlays([play({ playerId: 'W', marketKey: 'rec', side: 'under', line: 2.5 })], { nfl: h }, AFTER).plays;
+  assert.equal(first[0].result, 'void');
+  const second = gradePlays(first, { nfl: nflHistoryWithRoster() }, AFTER + 3600000).plays;
+  assert.deepEqual([second[0].result, second[0].actual], ['win', 0]);
+});
+
+test('NBA and MLB: no box-score line means did not play: void (never a zero)', () => {
+  const stats = ['min', 'pts', 'reb', 'ast', 'fg3m', 'stl', 'blk', 'tov', 'fgm', 'fga', 'fg3a', 'ftm', 'fta', 'oreb', 'dreb', 'pf'];
+  const nba = hydrateHistory({ league: 'nba', games: [{ id: 'N1', d: LATER, h: 'AAA', a: 'BBB' }], groups: { all: { stats, players: [
+    { id: 'P', n: 'Played', t: 'AAA', p: 'G', g: [[0, 1, 1, 30, 22, 5, 4, 3, 1, 0, 2, 8, 15, 7, 3, 4, 1, 4, 2]] },
+    { id: 'D', n: 'Rested', t: 'AAA', p: 'F', g: [] },
+  ] } } }, 'nba');
+  assert.deepEqual(actualValue(nba, { playerId: 'P', marketKey: 'pts', gameId: 'N1' }), { state: 'final', value: 22 });
+  assert.equal(actualValue(nba, { playerId: 'P', marketKey: 'pra', gameId: 'N1' }).value, 31);
+  const d = actualValue(nba, { playerId: 'D', marketKey: 'pts', gameId: 'N1' });
+  assert.equal(d.state, 'void');
+  assert.match(d.note, /Did not play/);
+  const g = gradePlays([play({ league: 'nba', gameId: 'N1', playerId: 'D', marketKey: 'pts', side: 'under', line: 10.5 })], { nba }, AFTER).plays[0];
+  assert.equal(g.result, 'void'); // an under is not handed a free win
+});
+
+test('MLB: a listed starting pitcher who did not start is void', () => {
+  const stats = ['outs', 'k', 'h', 'er', 'bb', 'hr', 'pitches', 'bf'];
+  const mlb = hydrateHistory({ league: 'mlb', games: [{ id: 'M1', d: LATER, h: 'AAA', a: 'BBB' }], groups: {
+    bat: { stats: ['pa', 'ab', 'h', 'r', 'rbi', 'hr', 'bb', 'k', 'tb', 'sb', 'b2', 'b3', 'slot'], players: [] },
+    pit: { stats, players: [
+      { id: 'S', n: 'Starter', t: 'AAA', p: 'SP', g: [[0, 1, 1, 18, 7, 4, 2, 1, 0, 95, 24]] },
+      { id: 'O', n: 'Opener Day', t: 'BBB', p: 'SP', g: [[0, 0, 0, 9, 4, 2, 1, 1, 0, 40, 12]] }, // came in as a reliever
+    ] },
+  } }, 'mlb');
+  assert.deepEqual(actualValue(mlb, { playerId: 'S', marketKey: 'pk', gameId: 'M1' }), { state: 'final', value: 7 });
+  const o = actualValue(mlb, { playerId: 'O', marketKey: 'pk', gameId: 'M1' });
+  assert.equal(o.state, 'void');
+  assert.match(o.note, /Did not start/);
+});
+
+test('postponed: a game played on another day voids the pick; a game that never finishes voids after a week', () => {
+  const h = nflHistory();
+  // The pick was made for a Thursday kickoff; game G2 was finally played three days later.
+  const moved = play({ start: '2026-12-17T18:00Z', side: 'under', line: 225.5 });
+  const a = actualValue(h, moved);
+  assert.equal(a.state, 'void');
+  assert.match(a.note, /postponed or rescheduled/);
+  assert.equal(gradePlays([moved], { nfl: h }, AFTER).plays[0].result, 'void');
+  // A delay of a few hours (weather, TV) is the same game.
+  const delayed = play({ start: new Date(Date.parse(LATER) - 5 * 3600000).toISOString(), side: 'under', line: 225.5 });
+  assert.equal(gradePlays([delayed], { nfl: h }, AFTER).plays[0].result, 'win');
+  assert.equal(actualValue(h, { ...moved, start: new Date(Date.parse(LATER) - MOVED_MS).toISOString() }).state, 'final');
+  // Never played at all.
+  const gone = play({ gameId: 'G9' });
+  assert.equal(gradePlays([gone], { nfl: h }, Date.parse(LATER) + 6 * 86400000).plays[0].result, 'pending');
+  const v = gradePlays([gone], { nfl: h }, Date.parse(LATER) + 8 * 86400000).plays[0];
+  assert.equal(v.result, 'void');
+  assert.match(v.note, /postponed, cancelled or missing/);
+});
+
+test('stat correction: a changed box score re-grades the pick, and nothing else about it', () => {
+  const h = nflHistory();
+  const first = gradePlays([play({ side: 'over', line: 199.5, units: 1, price: -110 })], { nfl: h }, AFTER).plays;
+  assert.equal(first[0].result, 'win');
+  const h2 = nflHistory();
+  const col = 3 + h2.groups.all.stats.indexOf('passYds');
+  h2.players.all.get('Q').g[1][col] = 198; // league correction two days later
+  const second = gradePlays(first, { nfl: h2 }, AFTER + 2 * 86400000);
+  assert.equal(second.graded, 1);
+  assert.deepEqual([second.plays[0].result, second.plays[0].actual, second.plays[0].profit, second.plays[0].line], ['loss', 198, -1, 199.5]);
+});
+
+test('entries in picks files: pending until final, zero-stat and did-not-play legs handled like board picks', () => {
+  const h = nflHistoryWithRoster();
+  const leg = (o) => ({ player: 'x', playerId: 'Q', gameId: 'G2', marketKey: 'passYds', line: 190.5, side: 'over', ...o });
+  const five = [leg(), leg({ marketKey: 'passTD', line: 0.5 }), leg({ marketKey: 'rushYds', line: 10.5 }), leg({ marketKey: 'passAtt', line: 0.5, side: 'under' }), leg({ marketKey: 'passCmp', line: 0.5, side: 'under' })];
+  // Sixth leg: W played with no stat -> a real 0 -> the under wins and the entry grades normally.
+  let e = gradeEntry({ name: 'Z', legs: [...five, leg({ playerId: 'W', marketKey: 'rec', line: 2.5, side: 'under' })] }, 'nfl', { nfl: h });
+  assert.equal(e.status, 'graded');
+  assert.equal(e.hits, 6);
+  assert.match(e.legs[5].note, /graded as 0/);
+  // Sixth leg: B did not play -> void -> the payout is not guessed.
+  e = gradeEntry({ name: 'V', legs: [...five, leg({ playerId: 'B', line: 100.5 })] }, 'nfl', { nfl: h });
+  assert.equal(e.status, 'needs manual check');
+  assert.equal(e.flexMultiplier, null);
+  assert.equal(e.legs[5].result, 'void');
+  // A push leg is also a manual check; a leg in an unfinished game keeps the entry pending.
+  e = gradeEntry({ name: 'P', legs: [...five, leg({ line: 200 })] }, 'nfl', { nfl: h });
+  assert.equal(e.legs[5].result, 'push');
+  assert.equal(e.status, 'needs manual check');
+  e = gradeEntry({ name: 'W', legs: [...five, leg({ gameId: 'G9' })] }, 'nfl', { nfl: h });
+  assert.equal(e.status, 'pending');
+  // A broken leg (no side) cannot be graded as anything.
+  e = gradeEntry({ name: 'X', legs: [...five, leg({ side: undefined })] }, 'nfl', { nfl: h });
+  assert.equal(e.legs[5].result, 'void');
+  // No history for the league: nothing is graded.
+  e = gradeEntry({ name: 'N', legs: five }, 'nba', { nfl: h });
+  assert.equal(e.status, 'pending');
+});
+
+test('runTrack: a ledger that exists but cannot be read stops the run and is left untouched', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'track-'));
+  await writeFile(join(dir, 'track.json'), '{"plays":[{"key":"nfl|G2|Q|passYds"'); // truncated
+  await assert.rejects(runTrack({ dataDir: dir, picksDir: join(dir, 'none'), now: AFTER, leagues: ['nfl'] }), /cannot be read/);
+  assert.equal(await readFile(join(dir, 'track.json'), 'utf8'), '{"plays":[{"key":"nfl|G2|Q|passYds"');
+  await writeFile(join(dir, 'track.json'), '{"plays":"oops"}');
+  await assert.rejects(runTrack({ dataDir: dir, picksDir: join(dir, 'none'), now: AFTER, leagues: ['nfl'] }), /not a ledger/);
+});
+
+test('runTrack: a board file older than six hours records no new picks, but grading still runs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'track-'));
+  const h = nflHistory();
+  const raw = { league: 'nfl', games: h.games, teams: {}, groups: { all: { stats: h.groups.all.stats, players: h.groups.all.players.map(({ id, n, t, p, g }) => ({ id, n, t, p, g })) } } };
+  await writeFile(join(dir, 'nfl.json'), JSON.stringify(raw));
+  await writeFile(join(dir, 'nfl-live.json'), JSON.stringify({ league: 'nfl', generatedAt: new Date(AFTER - 7 * 3600000).toISOString(), slate: [], injuries: [], lines: { lines: [], dfs: [] } }));
+  await writeFile(join(dir, 'track.json'), JSON.stringify({ plays: [play({ line: 225.5 })] }));
+  const logs = [];
+  const { out, recorded } = await runTrack({ dataDir: dir, picksDir: join(dir, 'none'), now: AFTER, leagues: ['nfl'], log: (m) => logs.push(m) });
+  assert.equal(recorded.nfl, 0);
+  assert.ok(logs.some((m) => /7h old/.test(m)));
+  assert.equal(out.plays[0].result, 'win');
 });
