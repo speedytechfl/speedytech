@@ -173,8 +173,24 @@ async function route() {
     freshness();
   }
   S.render = fns[S.view];
-  window.scrollTo(0, 0);
+  // Changing the stat or the line on the same player keeps your place: the big chart stays
+  // where it was on screen (or glides into view) and the new one fades in.
+  const playerKey = S.view === 'player' ? `${league}/${parts[2]}/${parts[3]}` : null;
+  const samePlayer = Boolean(playerKey) && playerKey === S.playerKey && !changed;
+  S.playerKey = playerKey;
+  const before = samePlayer ? $('.chartbox')?.getBoundingClientRect() : null;
+  if (!samePlayer) window.scrollTo(0, 0);
   S.render();
+  if (samePlayer) {
+    const box = $('.chartbox');
+    if (box) {
+      const now = box.getBoundingClientRect(), head = ($('#viewTabs')?.getBoundingClientRect().bottom || 0) + 8;
+      const wasVisible = before && before.bottom > head + 60 && before.top < innerHeight - 60;
+      if (wasVisible) window.scrollBy(0, now.top - before.top);
+      else window.scrollTo({ top: Math.max(0, scrollY + now.top - head), behavior: 'smooth' });
+      box.classList.add('swap');
+    }
+  }
   if (S.view !== 'player') setTitle(VIEWS.find((x) => x[0] === S.view)?.[1]);
   renderTray();
 }
