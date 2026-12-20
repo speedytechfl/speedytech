@@ -81,6 +81,7 @@ function freshness() {
 }
 
 // ---------- small render helpers ----------
+const shotUrl = (p) => (S.league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${p.id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${S.league}/players/full/${p.id}.png`);
 const logo = (t) => (S.h.teams[t]?.logo ? `<img class="logo" src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" onerror="this.remove()">` : '');
 const mlabel = (m) => esc(T(m.label));
 /** Over rate for a sample. Samples under three games are shown plainly, without colour, and sort last. */
@@ -269,7 +270,7 @@ function viewBoard() {
   <h1>${LEAGUES[S.league].name} Props Board</h1>
   <p class="sub">How often each player has cleared his line, and what could change that today. <b class="over">Green</b> means the over has been hitting, <b class="under">red</b> the under. Tap a player for the full picture.${b.source === 'book' ? '' : b.source === 'app' ? '' : ' Lines marked Ref are built from his own average, not posted by a sportsbook.'}</p>
   ${slotBar()}
-  ${top.rows.length ? `<div class="topplays"><div class="tp-head"><h2>Strongest Cases</h2><span class="muted small">Most reasons pointing one way${stars ? ', among popular players' : ', from every player'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.why.verdict; const reason = r.why.list.filter((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0).sort((x, y) => y.weight - x.weight)[0]; return `<a class="tp ${side[0]}" href="${rowHref(r)}"><div class="tp-top"><b>${esc(r.player.n)}</b></div><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div><div class="tp-pick"><span class="tag ${side[0]}">${side}</span> <b>${r.line}</b> ${mlabel(r.market)}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(gist(reason, side)) : ''}</div></a>`; }).join('')}</div></div>` : ''}
+  ${top.rows.length ? `<div class="topplays"><div class="tp-head"><h2>Strongest Cases</h2><span class="muted small">Most reasons pointing one way${stars ? ', among popular players' : ', from every player'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.why.verdict; const reason = r.why.list.filter((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0).sort((x, y) => y.weight - x.weight)[0]; return `<a class="tp ${side[0]}" href="${rowHref(r)}"><div class="tp-top"><img class="tp-face" src="${shotUrl(r.player)}" alt="" loading="lazy" onerror="this.remove()"><div class="tp-id"><b>${esc(r.player.n)}</b><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div></div></div><div class="tp-pick"><span class="tag ${side[0]}">${side}</span> <b>${r.line}</b> ${mlabel(r.market)}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(gist(reason, side)) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     ${popSeg()}
     <div class="seg fill" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}" data-tip="Lines posted by the sportsbook">Sportsbook</button>${appName ? `<button data-v="app" class="${b.source === 'app' ? 'on' : ''}" data-tip="Hit rates, charts and leans measured against ${esc(appName)}'s own lines. Change the app on the Pick'em Edge page.">${appBadge(appName)}${esc(appShort(appName))}</button>` : ''}<button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}" data-tip="Every player with games this season, on a reference line built from his own average">All Players</button></div>
@@ -719,7 +720,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const rep = (viewPlayer.rep = S.h.state === 'in-season' ? D.opponentReport(S.h, p, market.key, opp, line) : null);
   const repOk = rep && rep.games.length >= 3;
   const inj = S.live.injuryById.get(p.id);
-  const shot = S.league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${p.id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${S.league}/players/full/${p.id}.png`;
+  const shot = shotUrl(p);
   const go = (m, l, s) => { location.hash = playerHref(p, m, l, s); };
   // A "last N" window that already covers the whole season would just repeat the Season row.
   const windows = [...[5, 10, 20].filter((n) => all.length > n).map((n) => [`Last ${n}`, all.slice(0, n)]), ['Season', all], ...(lowN ? [[`Full Games Only (${all.length - lowN})`, D.fullGames(all)]] : []), ['Home', all.filter((x) => x.home)], ['Away', all.filter((x) => !x.home)]];
