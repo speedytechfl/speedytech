@@ -1,0 +1,420 @@
+{
+ "created": "2026-12-20T08:04:29.717Z",
+ "league": "nfl",
+ "slate": "NFL 2026-12-20 4pm ET",
+ "source": "PrizePicks lines where posted, otherwise DraftKings lines, via Speedy Sports Props",
+ "note": "Imaginary entries, nothing placed. Built automatically before kickoff from the board: popular players only, a lean with at least 8 games behind it, no injury-listed players, ranked by strength of evidence. Lines were read at the time shown and may have moved; a PrizePicks line can differ from what the app shows now.",
+ "entries": [
+  {
+   "name": "A",
+   "theme": "Six strongest cases on the slate, either side",
+   "risk": "Ranked purely by strength of evidence; legs are not chosen to be independent, so two from one game can fail together.",
+   "legs": [
+    {
+     "player": "Kyren Williams",
+     "playerId": "4430737",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 2.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "7/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "In 6 games without Puka Nacua he averages 2.5 receptions vs 4.0 in 7 with him, and went over 2.5 in 2 of 6",
+      "DAL allows 3.92 receptions per game to running backs — ranked 8 of 32 (1 = stingiest)",
+      "Last 5 average 2.0 vs 3.3 for the season (-40%)",
+      "In 7 games without Davante Adams he averages 1.9 receptions vs 5.0 in 6 with him, and went over 2.5 in 2 of 7",
+      "4 reasons for, 0 against (score -4.8)"
+     ],
+     "score": -4.75
+    },
+    {
+     "player": "Geno Smith",
+     "playerId": "15864",
+     "team": "NYJ",
+     "opp": "ARI",
+     "gameId": "401873135",
+     "start": "2026-12-20T21:05Z",
+     "marketKey": "passCmp",
+     "market": "Completions",
+     "line": 20.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "3/13 over",
+     "l5Hit": "0/5 over",
+     "reasons": [
+      "Over 20.5 in 3 of 13 games this season (23%), averaging 19.0",
+      "ARI allows 19 completions per game to quarterbacks — ranked 3 of 32 (1 = stingiest)",
+      "Last 5 average 16.4 vs 19.0 for the season (-14%)",
+      "3 reasons for, 0 against (score -4.0)"
+     ],
+     "score": -4
+    },
+    {
+     "player": "Javonte Williams",
+     "playerId": "4361579",
+     "team": "DAL",
+     "opp": "LAR",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 12.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "8/13 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "Over 12.5 in 8 of 13 games this season (62%), averaging 14.7",
+      "LAR allows 44.46 receiving yards per game to running backs — ranked 32 of 32 (1 = stingiest)",
+      "Last 5 average 17.4 vs 14.7 for the season (+18%)",
+      "3 reasons for, 0 against (score 4.0)"
+     ],
+     "score": 4
+    },
+    {
+     "player": "Matthew Stafford",
+     "playerId": "12483",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "passAtt",
+     "market": "Pass Attempts",
+     "line": 28.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "8/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "In 6 games without Puka Nacua he averages 31.8 pass attempts vs 37.1 in 7 with him, and went over 28.5 in 3 of 6",
+      "DAL allows 30.54 pass attempts per game to quarterbacks — ranked 8 of 32 (1 = stingiest)",
+      "Last 5 average 29.6 vs 34.7 for the season (-15%)",
+      "Home games: over in 3 of 7, averaging 30.4 (season 34.7)",
+      "5 reasons for, 1 against (score -4.0)"
+     ],
+     "score": -4
+    },
+    {
+     "player": "Ashton Jeanty",
+     "playerId": "4890973",
+     "team": "LV",
+     "opp": "DEN",
+     "gameId": "401873137",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 28.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "11/13 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "Over 28.5 in 11 of 13 games this season (85%), averaging 46.3",
+      "DEN allows 40.85 receiving yards per game to running backs — ranked 29 of 32 (1 = stingiest)",
+      "Home games: over in 6 of 6, averaging 47.5 (season 46.3)",
+      "3 reasons for, 0 against (score 3.8)"
+     ],
+     "score": 3.75
+    },
+    {
+     "player": "Brock Bowers",
+     "playerId": "4432665",
+     "team": "LV",
+     "opp": "DEN",
+     "gameId": "401873137",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 62.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "7/9 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Over 62.5 in 7 of 9 games this season (78%), averaging 81.2",
+      "DEN allows 61.69 receiving yards per game to tight ends — ranked 26 of 32 (1 = stingiest)",
+      "2 reasons for, 0 against (score 3.0)"
+     ],
+     "score": 3
+    }
+   ]
+  },
+  {
+   "name": "B",
+   "theme": "Best overs",
+   "risk": "All overs: a low-scoring or run-heavy slate hurts every leg at once.",
+   "legs": [
+    {
+     "player": "Blake Corum",
+     "playerId": "4429096",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rushYds",
+     "market": "Rushing Yards",
+     "line": 94.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "3/13 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 6 games without Puka Nacua he averages 96.3 rushing yards vs 50.4 in 7 with him, and went over 94.5 in 3 of 6",
+      "DAL allows 115.38 rushing yards per game to running backs — ranked 31 of 32 (1 = stingiest)",
+      "Last 5 average 108.4 vs 71.6 for the season (+51%)",
+      "In 7 games without Davante Adams he averages 101.1 rushing yards vs 37.2 in 6 with him, and went over 94.5 in 3 of 7",
+      "4 reasons for, 1 against (score 3.3)"
+     ],
+     "score": 3.25
+    },
+    {
+     "player": "Matthew Stafford",
+     "playerId": "12483",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "passTD",
+     "market": "Passing TDs",
+     "line": 1.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "6/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "In 6 games without Puka Nacua he averages 1.7 passing tds vs 1.4 in 7 with him, and went over 1.5 in 3 of 6",
+      "DAL allows 1.85 passing tds per game to quarterbacks — ranked 26 of 32 (1 = stingiest)",
+      "The total is 51.5, above the league average of 46.4 — the market expects more scoring than usual",
+      "3 reasons for, 2 against (score 2.8)"
+     ],
+     "score": 2.75
+    },
+    {
+     "player": "Ashton Jeanty",
+     "playerId": "4890973",
+     "team": "LV",
+     "opp": "DEN",
+     "gameId": "401873137",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 3.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "9/13 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "Over 3.5 in 9 of 13 games this season (69%), averaging 4.5",
+      "Home games: over in 6 of 6, averaging 5.3 (season 4.5)",
+      "2 reasons for, 0 against (score 2.3)"
+     ],
+     "score": 2.25
+    },
+    {
+     "player": "Brock Bowers",
+     "playerId": "4432665",
+     "team": "LV",
+     "opp": "DEN",
+     "gameId": "401873137",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 5.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "6/9 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Over 5.5 in 6 of 9 games this season (67%), averaging 5.9",
+      "DEN allows 5.92 receptions per game to tight ends — ranked 27 of 32 (1 = stingiest)",
+      "2 reasons for, 1 against (score 2.3)"
+     ],
+     "score": 2.25
+    },
+    {
+     "player": "Javonte Williams",
+     "playerId": "4361579",
+     "team": "DAL",
+     "opp": "LAR",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 2.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "7/13 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "LAR allows 5.08 receptions per game to running backs — ranked 27 of 32 (1 = stingiest)",
+      "Road games: over in 4 of 6, averaging 3.2 (season 2.6)",
+      "2 reasons for, 0 against (score 2.3)"
+     ],
+     "score": 2.25
+    },
+    {
+     "player": "Kyren Williams",
+     "playerId": "4430737",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rushAtt",
+     "market": "Rush Attempts",
+     "line": 8.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "11/13 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Over 8.5 in 11 of 13 games this season (85%), averaging 12.4",
+      "1 reasons for, 0 against (score 1.5)"
+     ],
+     "score": 1.5
+    }
+   ]
+  },
+  {
+   "name": "C",
+   "theme": "Best unders",
+   "risk": "All unders: one shootout or overtime game can sink several legs.",
+   "legs": [
+    {
+     "player": "Matthew Stafford",
+     "playerId": "12483",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rushYds",
+     "market": "Rushing Yards",
+     "line": 0.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "4/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "In 7 games without Davante Adams he averages 0.6 rushing yards vs 3.5 in 6 with him, and went over 0.5 in 2 of 7",
+      "Over 0.5 in 4 of 13 games this season (31%), averaging 1.9",
+      "Last 5 average 1.4 vs 1.9 for the season (-27%)",
+      "Home games: over in 1 of 7, averaging 1.4 (season 1.9)",
+      "4 reasons for, 1 against (score -3.8)"
+     ],
+     "score": -3.75
+    },
+    {
+     "player": "Kyren Williams",
+     "playerId": "4430737",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 17.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "6/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "In 6 games without Puka Nacua he averages 18.5 receiving yards vs 25.1 in 7 with him, and went over 17.5 in 2 of 6",
+      "Last 5 average 9.0 vs 22.1 for the season (-59%)",
+      "In 7 games without Davante Adams he averages 10.0 receiving yards vs 36.2 in 6 with him, and went over 17.5 in 2 of 7",
+      "3 reasons for, 0 against (score -3.3)"
+     ],
+     "score": -3.25
+    },
+    {
+     "player": "Trey McBride",
+     "playerId": "4361307",
+     "team": "ARI",
+     "opp": "NYJ",
+     "gameId": "401873135",
+     "start": "2026-12-20T21:05Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 7,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "6/9 over",
+     "l5Hit": "1/4 over",
+     "reasons": [
+      "In 7 games without Jeremiyah Love he averages 6.7 receptions vs 8.2 in 6 with him, and went over 7 in 2 of 5",
+      "Last 5 average 6.0 vs 7.4 for the season (-19%)",
+      "Home games: over in 3 of 6, averaging 6.8 (season 7.4)",
+      "3 reasons for, 1 against (score -2.3)"
+     ],
+     "score": -2.25
+    },
+    {
+     "player": "George Pickens",
+     "playerId": "4426354",
+     "team": "DAL",
+     "opp": "LAR",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 63.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "7/12 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "LAR allows 122.38 receiving yards per game to wide receivers — ranked 4 of 32 (1 = stingiest)",
+      "Road games: over in 2 of 5, averaging 51.2 (season 72.5)",
+      "2 reasons for, 0 against (score -2.3)"
+     ],
+     "score": -2.25
+    },
+    {
+     "player": "Dak Prescott",
+     "playerId": "2577417",
+     "team": "DAL",
+     "opp": "LAR",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "passCmp",
+     "market": "Completions",
+     "line": 23.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "7/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "LAR allows 19.54 completions per game to quarterbacks — ranked 7 of 32 (1 = stingiest)",
+      "Road games: over in 2 of 6, averaging 23.3 (season 23.9)",
+      "2 reasons for, 0 against (score -2.3)"
+     ],
+     "score": -2.25
+    },
+    {
+     "player": "Blake Corum",
+     "playerId": "4429096",
+     "team": "LAR",
+     "opp": "DAL",
+     "gameId": "401873136",
+     "start": "2026-12-20T21:25Z",
+     "marketKey": "rushAtt",
+     "market": "Rush Attempts",
+     "line": 19.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "1/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 19.5 in 1 of 13 games this season (8%), averaging 12.7",
+      "1 reasons for, 0 against (score -1.5)"
+     ],
+     "score": -1.5
+    }
+   ]
+  }
+ ]
+}

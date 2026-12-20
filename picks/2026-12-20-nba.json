@@ -1,0 +1,436 @@
+{
+ "created": "2026-12-20T08:04:30.182Z",
+ "league": "nba",
+ "slate": "NBA 2026-12-20",
+ "source": "PrizePicks lines where posted, otherwise DraftKings lines, via Speedy Sports Props",
+ "note": "Imaginary entries, nothing placed. Built automatically before kickoff from the board: popular players only, a lean with at least 8 games behind it, no injury-listed players, ranked by strength of evidence. Lines were read at the time shown and may have moved; a PrizePicks line can differ from what the app shows now.",
+ "entries": [
+  {
+   "name": "A",
+   "theme": "Six strongest cases on the slate, either side",
+   "risk": "Ranked purely by strength of evidence; legs are not chosen to be independent, so two from one game can fail together.",
+   "legs": [
+    {
+     "player": "Julius Randle",
+     "playerId": "3064514",
+     "team": "BKN",
+     "opp": "WSH",
+     "gameId": "401910149",
+     "start": "2026-12-20T20:00Z",
+     "marketKey": "ast",
+     "market": "Assists",
+     "line": 4.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "10/27 over",
+     "l5Hit": "0/5 over",
+     "reasons": [
+      "In 13 games without Nolan Traore he averages 3.8 assists vs 4.7 in 14 with him, and went over 4.5 in 3 of 13",
+      "Over 4.5 in 10 of 27 games this season (37%), averaging 4.3",
+      "WSH allows 7.57 assists per game to forwards — ranked 7 of 30 (1 = stingiest)",
+      "Priced +109 over / -144 under: the book's own estimate is 45% over once its margin is removed",
+      "6 reasons for, 0 against (score -8.3)"
+     ],
+     "score": -8.25
+    },
+    {
+     "player": "Victor Wembanyama",
+     "playerId": "5104157",
+     "team": "SA",
+     "opp": "NO",
+     "gameId": "401910155",
+     "start": "2026-12-21T00:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 1.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "20/27 over",
+     "l5Hit": "5/5 over",
+     "reasons": [
+      "In 6 games without De'Aaron Fox he averages 2.7 3-pointers made vs 2.1 in 21 with him, and went over 1.5 in 6 of 6",
+      "Over 1.5 in 20 of 27 games this season (74%), averaging 2.2",
+      "Priced -187 over / +141 under: the book's own estimate is 61% over once its margin is removed",
+      "Last 5 average 2.6 vs 2.2 for the season (+17%)",
+      "5 reasons for, 0 against (score 6.8)"
+     ],
+     "score": 6.75
+    },
+    {
+     "player": "Cam Spencer",
+     "playerId": "4433083",
+     "team": "MEM",
+     "opp": "PHX",
+     "gameId": "401910151",
+     "start": "2026-12-20T21:00Z",
+     "marketKey": "reb",
+     "market": "Rebounds",
+     "line": 3.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "13/29 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 13 games without Cameron Boozer he averages 3.6 rebounds vs 3.0 in 16 with him, and went over 3.5 in 8 of 13",
+      "Minutes are up: 32.0 over the last 5 vs 25.4 on the season",
+      "PHX allows 16.22 rebounds per game to guards — ranked 25 of 30 (1 = stingiest)",
+      "Last 5 average 3.8 vs 3.3 for the season (+16%)",
+      "4 reasons for, 0 against (score 6.0)"
+     ],
+     "score": 6
+    },
+    {
+     "player": "Darius Acuff Jr.",
+     "playerId": "5142620",
+     "team": "SAC",
+     "opp": "MIA",
+     "gameId": "401910153",
+     "start": "2026-12-20T23:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 2.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "14/26 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "In 9 games without Keegan Murray he averages 3.7 3-pointers made vs 2.5 in 17 with him, and went over 2.5 in 6 of 9",
+      "MIA allows 9.89 3-pointers made per game to guards — ranked 30 of 30 (1 = stingiest)",
+      "Priced -158 over / +120 under: the book's own estimate is 57% over once its margin is removed",
+      "MIA is favored by 13.5",
+      "4 reasons for, 0 against (score 6.0)"
+     ],
+     "score": 6
+    },
+    {
+     "player": "Stephon Castle",
+     "playerId": "4845367",
+     "team": "SA",
+     "opp": "NO",
+     "gameId": "401910155",
+     "start": "2026-12-21T00:00Z",
+     "marketKey": "reb",
+     "market": "Rebounds",
+     "line": 5.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "13/28 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "In 4 games without Keldon Johnson he averages 4.5 rebounds vs 5.5 in 24 with him, and went over 5.5 in 2 of 4",
+      "NO allows 13.14 rebounds per game to guards — ranked 2 of 30 (1 = stingiest)",
+      "Last 5 average 4.4 vs 5.4 for the season (-18%)",
+      "SA is favored by 10.5",
+      "4 reasons for, 0 against (score -5.5)"
+     ],
+     "score": -5.5
+    },
+    {
+     "player": "Zach LaVine",
+     "playerId": "3064440",
+     "team": "SAC",
+     "opp": "MIA",
+     "gameId": "401910153",
+     "start": "2026-12-20T23:00Z",
+     "marketKey": "pts",
+     "market": "Points",
+     "line": 16.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "13/19 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 9 games without Keegan Murray he averages 21.4 points vs 19.0 in 10 with him, and went over 16.5 in 7 of 9",
+      "Over 16.5 in 13 of 19 games this season (68%), averaging 20.2",
+      "MIA allows 68.11 points per game to guards — ranked 30 of 30 (1 = stingiest)",
+      "3 reasons for, 0 against (score 5.0)"
+     ],
+     "score": 5
+    }
+   ]
+  },
+  {
+   "name": "B",
+   "theme": "Best overs",
+   "risk": "All overs: a low-scoring or run-heavy slate hurts every leg at once.",
+   "legs": [
+    {
+     "player": "Zach LaVine",
+     "playerId": "3064440",
+     "team": "SAC",
+     "opp": "MIA",
+     "gameId": "401910153",
+     "start": "2026-12-20T23:00Z",
+     "marketKey": "pa",
+     "market": "Pts + Ast",
+     "line": 18.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "13/19 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 9 games without Keegan Murray he averages 23.9 pts + ast vs 21.5 in 10 with him, and went over 18.5 in 7 of 9",
+      "Over 18.5 in 13 of 19 games this season (68%), averaging 22.6",
+      "MIA allows 86 pts + ast per game to guards — ranked 30 of 30 (1 = stingiest)",
+      "3 reasons for, 0 against (score 5.0)"
+     ],
+     "score": 5
+    },
+    {
+     "player": "Cam Spencer",
+     "playerId": "4433083",
+     "team": "MEM",
+     "opp": "PHX",
+     "gameId": "401910151",
+     "start": "2026-12-20T21:00Z",
+     "marketKey": "pa",
+     "market": "Pts + Ast",
+     "line": 24.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "8/29 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 13 games without Cameron Boozer he averages 23.1 pts + ast vs 17.1 in 16 with him, and went over 24.5 in 6 of 13",
+      "Minutes are up: 32.0 over the last 5 vs 25.4 on the season",
+      "PHX allows 73.78 pts + ast per game to guards — ranked 24 of 30 (1 = stingiest)",
+      "Last 5 average 26.2 vs 19.8 for the season (+33%)",
+      "5 reasons for, 1 against (score 4.8)"
+     ],
+     "score": 4.75
+    },
+    {
+     "player": "Julius Randle",
+     "playerId": "3064514",
+     "team": "BKN",
+     "opp": "WSH",
+     "gameId": "401910149",
+     "start": "2026-12-20T20:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 1.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "17/27 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "Over 1.5 in 17 of 27 games this season (63%), averaging 1.8",
+      "WSH allows 5.21 3-pointers made per game to forwards — ranked 24 of 30 (1 = stingiest)",
+      "Last 5 average 2.2 vs 1.8 for the season (+24%)",
+      "Home games: over in 9 of 12, averaging 2.2 (season 1.8)",
+      "4 reasons for, 0 against (score 4.8)"
+     ],
+     "score": 4.75
+    },
+    {
+     "player": "Pascal Siakam",
+     "playerId": "3149673",
+     "team": "IND",
+     "opp": "LAC",
+     "gameId": "401910158",
+     "start": "2026-12-21T03:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 1.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "16/26 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 6 games without Quenton Jackson he averages 2.0 3-pointers made vs 1.8 in 20 with him, and went over 1.5 in 3 of 6",
+      "Over 1.5 in 16 of 26 games this season (62%), averaging 1.8",
+      "Last 5 average 2.2 vs 1.8 for the season (+19%)",
+      "3 reasons for, 0 against (score 4.5)"
+     ],
+     "score": 4.5
+    },
+    {
+     "player": "Cedric Coward",
+     "playerId": "4903027",
+     "team": "MEM",
+     "opp": "PHX",
+     "gameId": "401910151",
+     "start": "2026-12-20T21:00Z",
+     "marketKey": "ast",
+     "market": "Assists",
+     "line": 3.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "15/28 over",
+     "l5Hit": "4/5 over",
+     "reasons": [
+      "In 10 games without Ty Jerome he averages 4.2 assists vs 2.9 in 18 with him, and went over 3.5 in 8 of 10",
+      "Priced -155 over / +117 under: the book's own estimate is 57% over once its margin is removed",
+      "Last 5 average 4.2 vs 3.4 for the season (+24%)",
+      "3 reasons for, 0 against (score 4.5)"
+     ],
+     "score": 4.5
+    },
+    {
+     "player": "Stephon Castle",
+     "playerId": "4845367",
+     "team": "SA",
+     "opp": "NO",
+     "gameId": "401910155",
+     "start": "2026-12-21T00:00Z",
+     "marketKey": "pts",
+     "market": "Points",
+     "line": 17.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "14/28 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "In 7 games without De'Aaron Fox he averages 20.6 points vs 16.9 in 21 with him, and went over 17.5 in 5 of 7",
+      "NO allows 61.83 points per game to guards — ranked 29 of 30 (1 = stingiest)",
+      "Road games: over in 9 of 14, averaging 18.1 (season 17.8)",
+      "In 4 games without Keldon Johnson he averages 19.0 points vs 17.6 in 24 with him, and went over 17.5 in 2 of 4",
+      "4 reasons for, 0 against (score 4.5)"
+     ],
+     "score": 4.5
+    }
+   ]
+  },
+  {
+   "name": "C",
+   "theme": "Best unders",
+   "risk": "All unders: one shootout or overtime game can sink several legs.",
+   "legs": [
+    {
+     "player": "Kevin Durant",
+     "playerId": "3202",
+     "team": "HOU",
+     "opp": "TOR",
+     "gameId": "401910150",
+     "start": "2026-12-20T20:30Z",
+     "marketKey": "reb",
+     "market": "Rebounds",
+     "line": 5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "9/25 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 5 in 9 of 25 games this season (36%), averaging 4.9",
+      "TOR allows 16.33 rebounds per game to forwards — ranked 5 of 30 (1 = stingiest)",
+      "Last 5 average 3.4 vs 4.9 for the season (-31%)",
+      "Road games: over in 2 of 10, averaging 4.2 (season 4.9)",
+      "4 reasons for, 0 against (score -4.8)"
+     ],
+     "score": -4.75
+    },
+    {
+     "player": "Tyler Herro",
+     "playerId": "4395725",
+     "team": "MIL",
+     "opp": "GS",
+     "gameId": "401910157",
+     "start": "2026-12-21T01:00Z",
+     "marketKey": "pts",
+     "market": "Points",
+     "line": 21.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "11/26 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "In 3 games without Jaime Jaquez Jr",
+      "GS allows 52.33 points per game to guards — ranked 7 of 30 (1 = stingiest)",
+      "Last 5 average 17.0 vs 20.9 for the season (-19%)",
+      "In 9 games without Myles Turner he averages 18.8 points vs 22.1 in 17 with him, and went over 21.5 in 2 of 9",
+      "4 reasons for, 0 against (score -4.8)"
+     ],
+     "score": -4.75
+    },
+    {
+     "player": "Zion Williamson",
+     "playerId": "4395628",
+     "team": "NO",
+     "opp": "SA",
+     "gameId": "401910155",
+     "start": "2026-12-21T00:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 0.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "8/26 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "Over 0.5 in 8 of 26 games this season (31%), averaging 0.5",
+      "Priced +189 over / -254 under: the book's own estimate is 33% over once its margin is removed",
+      "SA is favored by 10.5",
+      "3 reasons for, 0 against (score -4.0)"
+     ],
+     "score": -4
+    },
+    {
+     "player": "Paul George",
+     "playerId": "4251",
+     "team": "BOS",
+     "opp": "DET",
+     "gameId": "401910156",
+     "start": "2026-12-21T01:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 2.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "11/22 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "DET allows 4.15 3-pointers made per game to forwards — ranked 6 of 30 (1 = stingiest)",
+      "Priced +115 over / -151 under: the book's own estimate is 44% over once its margin is removed",
+      "Last 5 average 2.2 vs 3.0 for the season (-27%)",
+      "3 reasons for, 0 against (score -4.0)"
+     ],
+     "score": -4
+    },
+    {
+     "player": "RJ Barrett",
+     "playerId": "4395625",
+     "team": "TOR",
+     "opp": "HOU",
+     "gameId": "401910150",
+     "start": "2026-12-20T20:30Z",
+     "marketKey": "pts",
+     "market": "Points",
+     "line": 22.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "5/18 over",
+     "l5Hit": "0/5 over",
+     "reasons": [
+      "Over 22.5 in 5 of 18 games this season (28%), averaging 20.1",
+      "HOU allows 39.96 points per game to forwards — ranked 6 of 30 (1 = stingiest)",
+      "Home games: over in 1 of 9, averaging 17.4 (season 20.1)",
+      "3 reasons for, 0 against (score -3.8)"
+     ],
+     "score": -3.75
+    },
+    {
+     "player": "Devin Booker",
+     "playerId": "3136193",
+     "team": "PHX",
+     "opp": "MEM",
+     "gameId": "401910151",
+     "start": "2026-12-20T21:00Z",
+     "marketKey": "fg3m",
+     "market": "3-Pointers Made",
+     "line": 2.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "8/27 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "Over 2.5 in 8 of 27 games this season (30%), averaging 2.2",
+      "Priced +112 over / -147 under: the book's own estimate is 44% over once its margin is removed",
+      "Road games: over in 1 of 12, averaging 1.8 (season 2.2)",
+      "3 reasons for, 0 against (score -3.8)"
+     ],
+     "score": -3.75
+    }
+   ]
+  }
+ ]
+}

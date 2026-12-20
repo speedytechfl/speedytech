@@ -1,0 +1,278 @@
+{
+ "created": "2026-12-20T08:04:44.834Z",
+ "league": "nfl",
+ "slate": "NFL 2026-12-20 night (8pm ET)",
+ "source": "PrizePicks lines where posted, otherwise DraftKings lines, via Speedy Sports Props",
+ "note": "Imaginary entries, nothing placed. Built automatically before kickoff from the board: offensive players (one game on the slate, so not only the most popular), a lean with at least 8 games behind it, no injury-listed players, ranked by strength of evidence. Lines were read at the time shown and may have moved; a PrizePicks line can differ from what the app shows now.",
+ "entries": [
+  {
+   "name": "A",
+   "theme": "Six strongest cases on the slate, either side",
+   "risk": "Ranked purely by strength of evidence; legs are not chosen to be independent, so two from one game can fail together.",
+   "legs": [
+    {
+     "player": "Isaac TeSlaa",
+     "playerId": "5123663",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 1.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "4/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 1.5 in 4 of 13 games this season (31%), averaging 1.2",
+      "MIN allows 9.92 receptions per game to wide receivers — ranked 6 of 32 (1 = stingiest)",
+      "Last 5 average 0.8 vs 1.2 for the season (-31%)",
+      "3 reasons for, 0 against (score -4.0)"
+     ],
+     "score": -4
+    },
+    {
+     "player": "Ben Yurosek",
+     "playerId": "4433959",
+     "team": "MIN",
+     "opp": "DET",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 0.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "5/9 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Kirk Cousins is the likely starter (inferred: he is the only MIN quarterback with passing lines posted)",
+      "DET allows 6.85 receptions per game to tight ends — ranked 32 of 32 (1 = stingiest)",
+      "Last 5 average 1.0 vs 0.8 for the season (+29%)",
+      "3 reasons for, 0 against (score 4.0)"
+     ],
+     "score": 4
+    },
+    {
+     "player": "Justin Jefferson",
+     "playerId": "4262921",
+     "team": "MIN",
+     "opp": "DET",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 7.5,
+     "lineSource": "PrizePicks line",
+     "side": "over",
+     "seasonHit": "4/12 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Kirk Cousins is the likely starter (inferred: he is the only MIN quarterback with passing lines posted)",
+      "DET allows 12.69 receptions per game to wide receivers — ranked 26 of 32 (1 = stingiest)",
+      "Last 5 average 8.8 vs 6.3 for the season (+41%)",
+      "Home games: over in 3 of 5, averaging 7.2 (season 6.3)",
+      "4 reasons for, 1 against (score 3.3)"
+     ],
+     "score": 3.25
+    },
+    {
+     "player": "Jared Goff",
+     "playerId": "3046779",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "passAtt",
+     "market": "Pass Attempts",
+     "line": 33.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "4/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 33.5 in 4 of 13 games this season (31%), averaging 33.1",
+      "MIN allows 29.38 pass attempts per game to quarterbacks — ranked 3 of 32 (1 = stingiest)",
+      "2 reasons for, 0 against (score -3.0)"
+     ],
+     "score": -3
+    },
+    {
+     "player": "Jordan Mason",
+     "playerId": "4360569",
+     "team": "MIN",
+     "opp": "DET",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 0.5,
+     "lineSource": "DraftKings line",
+     "side": "over",
+     "seasonHit": "4/9 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "Kirk Cousins is the likely starter (inferred: he is the only MIN quarterback with passing lines posted)",
+      "DET allows 5 receptions per game to running backs — ranked 25 of 32 (1 = stingiest)",
+      "2 reasons for, 0 against (score 3.0)"
+     ],
+     "score": 3
+    },
+    {
+     "player": "Amon-Ra St. Brown",
+     "playerId": "4374302",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 7,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "6/11 over",
+     "l5Hit": "1/4 over",
+     "reasons": [
+      "MIN allows 9.92 receptions per game to wide receivers — ranked 6 of 32 (1 = stingiest)",
+      "Last 5 average 6.4 vs 7.2 for the season (-11%)",
+      "2 reasons for, 0 against (score -2.5)"
+     ],
+     "score": -2.5
+    }
+   ]
+  },
+  {
+   "name": "C",
+   "theme": "Best unders",
+   "risk": "All unders: one shootout or overtime game can sink several legs.",
+   "legs": [
+    {
+     "player": "Isaac TeSlaa",
+     "playerId": "5123663",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 12.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "5/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "Over 12.5 in 5 of 13 games this season (38%), averaging 20.4",
+      "MIN allows 127.77 receiving yards per game to wide receivers — ranked 6 of 32 (1 = stingiest)",
+      "Last 5 average 11.8 vs 20.4 for the season (-42%)",
+      "3 reasons for, 1 against (score -3.3)"
+     ],
+     "score": -3.25
+    },
+    {
+     "player": "Jared Goff",
+     "playerId": "3046779",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "passCmp",
+     "market": "Completions",
+     "line": 21.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "7/13 over",
+     "l5Hit": "2/5 over",
+     "reasons": [
+      "MIN allows 17.54 completions per game to quarterbacks — ranked 1 of 32 (1 = stingiest)",
+      "Road games: over in 2 of 5, averaging 22.6 (season 22.5)",
+      "2 reasons for, 0 against (score -2.3)"
+     ],
+     "score": -2.25
+    },
+    {
+     "player": "Aaron Jones Sr.",
+     "playerId": "3042519",
+     "team": "MIN",
+     "opp": "DET",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rushRecYds",
+     "market": "Rush + Rec Yards",
+     "line": 53.5,
+     "lineSource": "DraftKings line",
+     "side": "under",
+     "seasonHit": "7/13 over",
+     "l5Hit": "3/5 over",
+     "reasons": [
+      "DET allows 112.54 rush + rec yards per game to running backs — ranked 6 of 32 (1 = stingiest)",
+      "Home games: over in 2 of 6, averaging 58.8 (season 67.1)",
+      "2 reasons for, 0 against (score -2.3)"
+     ],
+     "score": -2.25
+    },
+    {
+     "player": "Sam LaPorta",
+     "playerId": "4430027",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rec",
+     "market": "Receptions",
+     "line": 3.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "6/13 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "MIN allows 4.15 receptions per game to tight ends — ranked 3 of 32 (1 = stingiest)",
+      "Last 5 average 2.8 vs 3.8 for the season (-26%)",
+      "2 reasons for, 1 against (score -1.8)"
+     ],
+     "score": -1.75
+    },
+    {
+     "player": "Jacob Saylors",
+     "playerId": "4383429",
+     "team": "DET",
+     "opp": "MIN",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "rushYds",
+     "market": "Rushing Yards",
+     "line": 2.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "1/12 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 2.5 in 1 of 12 games this season (8%), averaging 0.8",
+      "1 reasons for, 0 against (score -1.5)"
+     ],
+     "score": -1.5
+    },
+    {
+     "player": "Justin Jefferson",
+     "playerId": "4262921",
+     "team": "MIN",
+     "opp": "DET",
+     "gameId": "401873138",
+     "start": "2026-12-21T01:20Z",
+     "marketKey": "recYds",
+     "market": "Receiving Yards",
+     "line": 90.5,
+     "lineSource": "PrizePicks line",
+     "side": "under",
+     "seasonHit": "2/12 over",
+     "l5Hit": "1/5 over",
+     "reasons": [
+      "Over 90.5 in 2 of 12 games this season (17%), averaging 77.4",
+      "1 reasons for, 0 against (score -1.5)"
+     ],
+     "score": -1.5
+    }
+   ]
+  }
+ ]
+}
