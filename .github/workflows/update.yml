@@ -38,6 +38,30 @@ jobs:
             site/data
           key: edgeboard-v2-${{ github.run_id }}
           restore-keys: edgeboard-v2-
+      # Track record ledger (site/data/track.json). It is also inside the cache above, but that
+      # cache is only re-saved when its key changes, so the ledger gets its own small cache,
+      # saved whenever its contents change. Restored second so it wins over the older copy.
+      - name: Restore track record
+        id: track
+        uses: actions/cache/restore@v4
+        with:
+          path: site/data/track.json
+          key: edgeboard-track-v1-${{ github.run_id }}
+          restore-keys: edgeboard-track-v1-
+      - uses: actions/configure-pages@v5
+        id: pages
+      # Both caches gone (evicted): fall back to the copy published on the site itself.
+      - name: Recover track record from the live site
+        if: steps.track.outputs.cache-matched-key == ''
+        continue-on-error: true
+        run: |
+          mkdir -p site/data
+          if curl -fsSL --max-time 30 "${{ steps.pages.outputs.base_url }}/data/track.json" -o /tmp/track.json \
+            && node -e 'const t=JSON.parse(require("fs").readFileSync("/tmp/track.json","utf8")); if(!Array.isArray(t.plays)) process.exit(1)'; then
+            cur=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync("site/data/track.json","utf8")).plays.length)}catch{console.log(-1)}')
+            new=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/track.json","utf8")).plays.length)')
+            if [ "$new" -gt "$cur" ]; then cp /tmp/track.json site/data/track.json; echo "recovered $new plays from the live site"; fi
+          fi
       - name: Test
         run: npm test
       - name: Fetch data
@@ -56,7 +80,16 @@ jobs:
             .cache
             site/data
           key: ${{ steps.key.outputs.key }}
-      - uses: actions/configure-pages@v5
+      - name: Track record key
+        id: trackkey
+        run: echo "key=edgeboard-track-v1-$(node -e 'try{const t=JSON.parse(require("fs").readFileSync("site/data/track.json","utf8"));console.log(require("crypto").createHash("sha1").update(JSON.stringify([t.plays,t.entries])).digest("hex").slice(0,16))}catch{console.log("none")}')" >> "$GITHUB_OUTPUT"
+      - name: Save track record
+        if: steps.trackkey.outputs.key != 'edgeboard-track-v1-none' && steps.track.outputs.cache-matched-key != steps.trackkey.outputs.key
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: site/data/track.json
+          key: ${{ steps.trackkey.outputs.key }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

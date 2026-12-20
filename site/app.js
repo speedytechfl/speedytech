@@ -1,5 +1,6 @@
 import { LEAGUES, LEAGUE_KEYS, bucketOf, marketsFor, statsFor } from './lib/markets.js';
 import { rateGame } from './lib/gamerate.js';
+import { renderTrack } from './views/track.js';
 import * as D from './lib/data.js';
 import { addLeg, entryProblems, correlationNotes, exportEntries, entriesMarkdown, ENTRY_SIZE } from './lib/entry.js';
 import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, kellyFraction, mean, arbStakes } from './lib/edge.js';
@@ -17,7 +18,7 @@ const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', da
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
 const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'pop', dir: -1, limit: 250, minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), breakEven: store.get('breakEven', 0.5425), unit: store.get('unit', 10), theirs: store.get('theirs', {}) };
-const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['arbs', 'Arbs & middles'], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries']];
+const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['arbs', 'Arbs & middles'], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries'], ['track', 'Track record']];
 
 // ---------- small render helpers ----------
 const logo = (t) => (S.h.teams[t]?.logo ? `<img class="logo" src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" onerror="this.remove()">` : '');
@@ -86,7 +87,7 @@ async function route() {
     S.board.market = 'all'; S.board.game = 'all'; S.board.q = ''; S.board.side = 'all'; S.board.minG = 0; S.board.strong = false; S.board.healthy = false;
     if (!D.bookRows(S.h, S.live).length) { S.board.source = 'ref'; } else S.board.source = 'book';
   }
-  const fn = { props: viewBoard, pickem: viewPickem, arbs: viewArbs, games: viewGames, defense: viewDefense, injuries: viewInjuries, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5]) }[S.view] || viewBoard;
+  const fn = { props: viewBoard, pickem: viewPickem, arbs: viewArbs, games: viewGames, defense: viewDefense, injuries: viewInjuries, track: viewTrack, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5]) }[S.view] || viewBoard;
   window.scrollTo(0, 0);
   fn();
   renderTray();
@@ -419,6 +420,14 @@ function viewDefense(bucketArg) {
   ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b>${playing.has(t) ? ' <span class="over">●</span>' : ''}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
   $('#bk').onclick = (e) => { if (e.target.dataset.v) { viewDefense.sort = 'team'; viewDefense(e.target.dataset.v); } };
   app.querySelectorAll('th.sort').forEach((el) => { el.onclick = () => { viewDefense.sort = el.dataset.s; viewDefense(bucket); }; });
+}
+
+// ---------- track record ----------
+async function viewTrack() {
+  let track = null;
+  try { const res = await fetch(`data/track.json?t=${Date.now()}`, { cache: 'no-store' }); if (res.ok) track = await res.json(); } catch { /* shown as empty */ }
+  if (S.view !== 'track') return;
+  renderTrack(app, { track, league: S.league, esc, playerHref });
 }
 
 // ---------- injuries ----------

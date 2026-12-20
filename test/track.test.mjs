@@ -111,6 +111,7 @@ test('suggestedPlays: staked rows, strong unpriced leans, nothing started or unp
     boardRow({ player: { id: 'S', n: 'Started', t: 'AAA', p: 'RB', group: 'all' }, lineRec: { gid: 'G1', start: '2026-12-20T11:00Z' } }),
     boardRow({ player: { id: 'L', n: 'Long', t: 'AAA', p: 'WR', group: 'all' }, marketKey: 'recLong' }),
     boardRow({ player: { id: 'P', n: 'Priced Pass', t: 'AAA', p: 'TE', group: 'all' }, bet: { units: 0, side: 'over', price: -110 } }),
+    boardRow({ marketKey: 'tackles', market: { label: 'Tackles + Assists', sum: ['tackles'] } }), // a QB tackles prop: not his position
   ];
   const out = suggestedPlays('nfl', rows, NOW);
   assert.deepEqual(out.map((p) => [p.playerId, p.kind, p.side, p.units]), [['Q', 'staked', 'under', 1], ['W', 'lean', 'over', 0]]);

@@ -131,6 +131,15 @@ async function main() {
   }
   meta.oddsApi = Boolean(process.env.ODDS_API_KEY);
   await writeJson(join(OUT, 'meta.json'), meta);
+  // Track record: record today's suggested plays, grade finished ones. Never fails the update.
+  try {
+    const { runTrack } = await import('./lib/track.mjs'); // loaded here so a broken tracker cannot stop the update
+    const t = await runTrack({ dataDir: OUT, picksDir: join(ROOT, 'picks'), log });
+    const s = t.out.summary.overall;
+    log(`track: recorded ${Object.entries(t.recorded).map(([k, v]) => `${k} ${v}`).join(', ')}; ${t.graded} newly graded; ${s.plays} plays in ledger (${s.wins}-${s.losses}-${s.pushes})`);
+  } catch (err) {
+    log(`track: FAILED (update continues) — ${err.stack || err}`);
+  }
   log(`done in ${((Date.now() - started) / 1000).toFixed(1)}s — ${httpStats.requests} requests, ${(httpStats.bytes / 1e6).toFixed(1)} MB, ${httpStats.retries} retries`);
   if (!okCount) process.exit(1);
 }
