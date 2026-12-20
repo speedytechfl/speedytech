@@ -524,9 +524,14 @@ test('buildHistory: recent NFL games carry who played without a stat and who sat
   const rowOf = (id) => ({ g: 'all', id, name: id, team: 'AAA', side: 1, pos: 'QB', st: 1, s: { passYds: 200 } });
   const game = (id, date, part) => ({ id, date, type: 2, home: 'AAA', away: 'BBB', hs: 1, as: 0, rows: [rowOf('Q')], part });
   const old = new Date(now - (PART_DAYS + 1) * 86400000).toISOString();
+  const part = () => ({ v: 2, at: 1, teams: { AAA: { p: ['Q', 'W'], x: ['B'], s: ['Q'], u: [] }, BBB: { p: [], x: [], s: [], u: [] } } });
   const h = buildHistory('nfl', { season: { label: '2026', state: 'in-season' }, teams: { AAA: {}, BBB: {} }, now,
-    games: [game('old', old, { zero: ['W'], dnp: ['B'] }), game('new', '2026-12-20T18:00Z', { zero: ['W'], dnp: ['B'] }), game('unknown', '2026-12-20T21:00Z', null)] });
+    games: [game('old', old, part()), game('new', '2026-12-20T18:00Z', part()), game('unknown', '2026-12-20T21:00Z', null), game('legacy', '2026-12-20T22:00Z', { zero: ['W'], dnp: ['B'] })] });
   assert.equal(h.games[0].np, undefined);
+  assert.equal(h.games[0].rc, 1); // the roster was read, whatever the game's age
   assert.deepEqual(h.games[1].np, { z: ['W'], x: ['B'] });
   assert.equal(h.games[2].np, undefined); // roster unavailable: the grader will say "not confirmed"
+  assert.equal(h.games[2].rc, undefined);
+  assert.equal(h.games[3].rc, undefined); // the older record shape counted not-dressed players as played: not trusted
+  assert.deepEqual(h.participation.unknown, ['unknown', 'legacy']);
 });

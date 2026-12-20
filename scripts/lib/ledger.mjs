@@ -28,15 +28,54 @@ export function ledgerGraded(t) {
   return ledgerTotal(t) - t.plays.filter((p) => !p.result || p.result === 'pending').length;
 }
 
-/** The copy with the most history wins; ties go to the most graded, then the newest. */
+/**
+ * Seal of a ledger file: SHA-256 over its revision, write time and content. Written as `hash`
+ * by the tracker; a copy whose stored hash does not match its content was cut short or altered.
+ */
+export function ledgerSeal(t) {
+  return createHash('sha256').update(JSON.stringify([t.rev ?? null, t.writtenAt ?? null, t.plays || [], t.entries || [], t.daily || {}])).digest('hex');
+}
+
+/** 'ok' (sealed and intact), 'legacy' (written before seals existed), 'corrupt' (seal does not match), 'none' (not a ledger). */
+export function ledgerIntegrity(t) {
+  if (!isLedger(t)) return 'none';
+  if (!Number.isInteger(t.rev) || typeof t.hash !== 'string') return 'legacy';
+  return ledgerSeal(t) === t.hash ? 'ok' : 'corrupt';
+}
+
+const totals = (c) => [ledgerTotal(c.ledger), ledgerGraded(c.ledger), Date.parse(c.ledger.writtenAt || c.ledger.generatedAt || '') || 0];
+const moreHistory = (a, b) => a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])));
+
+/**
+ * Which copy of the ledger to continue from (actions cache, data branch, published site).
+ *  1. A copy whose seal does not match its content is set aside.
+ *  2. Among sealed, intact copies the highest revision wins.
+ *  3. Ties, and files written before revisions existed, fall back to the totals rule: most picks
+ *     ever held (rows + folded counters), then most graded, then newest. A legacy copy that
+ *     holds MORE picks than the best sealed one also wins: a revision number must never
+ *     outrank history that actually exists.
+ *  4. Only if nothing else is left is a copy with a broken seal used (better than starting over),
+ *     and `warning` says so.
+ * Returns { ...candidate, score, integrity, rejected: [{ from, reason }], warning } or null.
+ */
 export function pickLedger(candidates) {
-  let best = null;
+  const rejected = [];
+  const usable = [], broken = [];
   for (const c of candidates) {
     if (!c || !isLedger(c.ledger)) continue;
-    const score = [ledgerTotal(c.ledger), ledgerGraded(c.ledger), Date.parse(c.ledger.generatedAt || '') || 0];
-    if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && (score[1] > best.score[1] || (score[1] === best.score[1] && score[2] > best.score[2])))) best = { ...c, score };
+    const integrity = ledgerIntegrity(c.ledger);
+    if (integrity === 'corrupt') { broken.push({ ...c, integrity }); rejected.push({ from: c.from, reason: 'its seal does not match its content (cut short or altered)' }); } else usable.push({ ...c, integrity, score: totals(c) });
   }
-  return best;
+  let best = null;
+  for (const c of usable) {
+    if (!best) { best = c; continue; }
+    const bothSealed = c.integrity === 'ok' && best.integrity === 'ok';
+    if (bothSealed && c.ledger.rev !== best.ledger.rev) { if (c.ledger.rev > best.ledger.rev) best = c; continue; }
+    if (moreHistory(c.score, best.score)) best = c;
+  }
+  if (best) return { ...best, rejected, warning: null };
+  for (const c of broken) { const score = totals(c); if (!best || moreHistory(score, best.score)) best = { ...c, score }; }
+  return best ? { ...best, rejected, warning: `every copy of the track record failed its integrity check; continuing from the ${best.from} copy, which holds the most picks` } : null;
 }
 
 /**
@@ -88,4 +127,23 @@ export function findSecret(text, secrets = []) {
   for (const s of secrets) if (s && s.length >= 8 && text.includes(s)) return 'a secret value';
   const m = text.match(/api_?key=(?!\*\*\*)[A-Za-z0-9]{8,}/i);
   return m ? 'an API key in a URL' : null;
+}
+
+/**
+ * Research-archive material must never be published: segments, manifests, the registry, the
+ * health and lab reports, or any file carrying archive events or shadow-model probabilities.
+ * rel: path inside the publish directory; text: its content when it is a text file (else null).
+ * Returns what was found, or null.
+ */
+export function findResearch(rel, text = null) {
+  const path = rel.split('\\').join('/').toLowerCase(), name = path.split('/').pop();
+  if (/(^|\/)archive(\/|$)/.test(path) || /(^|\/)lab(\/|$)/.test(path)) return 'a research archive or lab folder';
+  if (/\.jsonl(\.gz)?$/.test(name) || /^manifest\.jsonl?$/.test(name)) return 'a research archive file';
+  if (name === 'registry.json' || name === 'health.md' || /^lab[-_.]/.test(name) || /^index\.json$/.test(name)) return 'a research archive file';
+  if (text !== null && /\.(json|txt|md|jsonl)$/.test(name)) {
+    if (/"shadow"\s*:\s*\{/.test(text)) return 'shadow-model probabilities';
+    if (/"e"\s*:\s*"(prediction|revision|close|settlement|correction)"/.test(text)) return 'research archive events';
+    if (/research archive health|MODEL LAB \(internal\)/i.test(text)) return 'an internal research report';
+  }
+  return null;
 }

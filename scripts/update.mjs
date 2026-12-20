@@ -7,9 +7,11 @@ import { LEAGUES } from '../site/lib/markets.js';
 import { pool, readJson, writeJson, etDate, normName, redact, stats as httpStats } from './lib/http.mjs';
 import * as espn from './lib/espn.mjs';
 import * as mlb from './lib/mlb.mjs';
-import { buildHistory, PART_DAYS } from './lib/build.mjs';
+import { buildHistory } from './lib/build.mjs';
 import { updateLines, loadBudget, dayAllowance } from './lib/oddsapi.mjs';
 import { updateEspnProps, mergeLines } from './lib/espnprops.mjs';
+import { loadHist, saveHist, recordBookLines, recordAppLines, attachHistory, compactHist } from './lib/linehist.mjs';
+import { appendFile } from 'node:fs/promises';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE = resolve(process.env.CACHE_DIR || join(ROOT, '.cache'));
@@ -29,12 +31,12 @@ async function loadGames(league, seasonYear, list, fetchOne) {
     // Stat corrections can land days later: recheck every 6h for 3 days, then daily until day 10.
     const age = now - Date.parse(g.date), since = cached ? now - cached.fetchedAt : 0;
     const recheck = age < 3 * 86400000 ? since > 6 * 3600000 : age < 10 * 86400000 ? since > 24 * 3600000 : false;
-    // NFL games fetched before participation lists existed get them once (needed to grade "no box-score line").
-    const needsPart = league === 'nfl' && cached && cached.part === undefined && age < PART_DAYS * 86400000;
-    if (cached && !recheck && !needsPart) return cached;
+    if (cached && !recheck) return cached;
     try {
       const fresh = await fetchOne(g);
       if (!fresh.rows.length) { if (cached) return cached; failed++; log(`  ! ${league} game ${g.id} (${g.away}@${g.home}) has no box score yet`); return null; }
+      // A re-check whose roster request failed must not throw away a participation record we already hold.
+      if (cached && espn.partOk(cached.part) && !espn.partOk(fresh.part)) { fresh.part = cached.part; fresh.partAt = cached.partAt; }
       await writeJson(path, fresh);
       fetched++;
       return fresh;
@@ -45,6 +47,34 @@ async function loadGames(league, seasonYear, list, fetchOne) {
     }
   });
   return { games: games.filter(Boolean), fetched, failed };
+}
+
+/**
+ * NFL: every finished game needs its game roster (who played, who did not), because the box
+ * score lists only players with a stat. One request per team per game, kept with the game for
+ * good once it succeeds. A failed request leaves the game "unknown" (never guessed) and is tried
+ * again later: hourly for three days, then once a day.
+ */
+async function ensureParticipation(league, seasonYear, games, teams) {
+  if (league !== 'nfl') return { fetched: 0, unknown: [] };
+  const dir = join(CACHE, league, String(seasonYear), 'games');
+  const now = Date.now();
+  const due = games.filter((g) => {
+    if (espn.partOk(g.part)) return false;
+    if (!g.partAt || g.part) return true; // never tried, or an older record shape: once, now
+    return now - g.partAt > (now - Date.parse(g.date) < 3 * 86400000 ? 3600000 : 86400000);
+  });
+  let fetched = 0;
+  await pool(due, 4, async (g) => {
+    const comps = [g.home, g.away].map((abbr) => ({ id: teams[abbr]?.id, abbr }));
+    g.part = comps.every((c) => c.id) ? await espn.fetchParticipation(league, g.id, comps) : null;
+    g.partAt = now;
+    if (g.part) fetched++;
+    await writeJson(join(dir, `${g.id}.json`), g);
+  });
+  const unknown = games.filter((g) => !espn.partOk(g.part)).map((g) => g.id);
+  if (due.length) log(`  ${league} game rosters: ${fetched} of ${due.length} downloaded${unknown.length ? `; ${unknown.length} game(s) still without one (participation unknown there)` : ''}`);
+  return { fetched, unknown };
 }
 
 /** Finished games played within the last 10 days, or a game coming up, means the season is live. */
@@ -62,11 +92,13 @@ async function runEspnLeague(league) {
   if (!list.length) { season = await espn.resolveSeason(league, 1); list = await espn.listSeasonGames(league, season, teams, CACHE); }
   const statKeys = LEAGUES[league].groups.all.stats;
   const { games, fetched, failed } = await loadGames(league, season.year, list, (g) => espn.fetchGame(league, g, statKeys));
+  await ensureParticipation(league, season.year, games, teams);
+  const missing = list.filter((g) => !games.some((x) => x.id === g.id)).map((g) => ({ id: g.id, d: g.date, h: g.home, a: g.away }));
   const skill = league === 'nfl' ? [...new Set(games.flatMap((g) => g.rows.filter((r) => r.s.passAtt + r.s.rushAtt + r.s.targets > 0).map((r) => r.id)))] : [];
   const rosters = await espn.fetchRosters(league, teams, CACHE, skill);
   const slate = await espn.fetchSlate(league, season, teams);
   season.state = seasonState(games, slate);
-  const history = buildHistory(league, { season, teams, games, positions: league === 'nfl' ? rosters.pos : null, currentTeams: rosters.team, rosterStatus: rosters.status });
+  const history = buildHistory(league, { season, teams, games, positions: league === 'nfl' ? rosters.pos : null, currentTeams: rosters.team, rosterStatus: rosters.status, missing });
   const injuries = await espn.fetchInjuries(league).catch((e) => { log(`  ! ${league} injuries: ${e.message}`); return []; });
   return { history, live: { slate, next: null, injuries }, fetched, failed, listed: list.length };
 }
@@ -98,9 +130,29 @@ async function runMlb() {
   return { history, live: { slate, next, injuries }, fetched, failed, listed: list.length };
 }
 
+/** The slate game these teams play at (about) this time: its id, or null. */
+function slateGameId(slate, teams, start) {
+  const at = Date.parse(start);
+  let best = null, gap = Infinity;
+  for (const g of slate || []) {
+    if (!teams.length || !teams.every((t) => t === g.home || t === g.away)) continue;
+    const d = Math.abs(Date.parse(g.date) - at);
+    if (d <= 3 * 3600000 && d < gap) { best = g; gap = d; }
+  }
+  return best ? best.id : null;
+}
+
+const summaryLine = async (line) => { if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`).catch(() => {}); };
+
 async function main() {
   const started = Date.now();
+  // Loaded lazily so that a broken archive module can never stop the public update when the archive is off.
+  let archive = null, archiveCfg = { mode: 'off', why: 'research archive not configured' };
+  try { archive = await import('./lib/archive.mjs'); archiveCfg = archive.archiveConfig(process.env, ROOT); } catch (err) { log(`archive: module failed to load (${err.message}); treated as not configured`); }
+  // Fail closed: with the archive configured, keep the published data folder as it stands until the archive write succeeds.
+  const guard = archive ? await archive.beginPublish(archiveCfg, OUT) : null;
   const meta = (await readJson(join(OUT, 'meta.json'))) || { leagues: {} };
+  const lineHist = await loadHist(OUT);
   meta.generatedAt = new Date().toISOString();
   let okCount = 0;
   for (const league of ONLY) {
@@ -119,6 +171,17 @@ async function main() {
       const extra = await updateLines(league, r.history, CACHE, process.env, { budgetMirror: meta.oddsBudget || null }).catch((e) => { log(`  ! ${league} app lines: ${redact(e.message)}`); return { source: null, updatedAt: null, remaining: null, lines: [], dfs: [], note: null }; });
       const sources = [dk.lines.length ? 'DraftKings (via ESPN)' : null, extra.lines.length ? extra.source : null, (extra.dfs || []).length ? `pick'em apps (${[...new Set(extra.dfs.flatMap((d) => d.apps.map((a) => a.app)))].join(', ')})` : null].filter(Boolean);
       const lines = { sources, updatedAt: new Date().toISOString(), oddsApi: { enabled: Boolean(process.env.ODDS_API_KEY), updatedAt: extra.updatedAt, remaining: extra.remaining, note: extra.note ? redact(extra.note) : null }, check: dk.check, dfs: extra.dfs || [], lines: mergeLines(dk.lines, extra.lines) };
+      // Line history: what each book and app hangs, stored only when it changes (closing line = last seen before the start).
+      const teamOf = new Map(Object.entries(r.history.groups).flatMap(([g, grp]) => grp.players.map((p) => [`${g}:${p.id}`, p.t])));
+      const gidOf = (x) => x.gid || slateGameId(r.live.slate, x.teams?.length ? x.teams : [teamOf.get(`${x.g}:${x.pid}`)].filter(Boolean), x.start);
+      const apiAt = Date.parse(extra.updatedAt || '');
+      const lh = recordBookLines(lineHist, league, dk.lines, Date.now());
+      if (Number.isFinite(apiAt)) {
+        recordBookLines(lineHist, league, extra.lines.map((l) => ({ ...l, gid: gidOf(l) })), apiAt);
+        recordAppLines(lineHist, league, extra.dfs || [], apiAt, gidOf);
+      }
+      attachHistory(lineHist, league, lines.lines, lines.dfs, gidOf);
+      if (lh.seen) log(`  ${league} line history: ${lh.seen} lines seen, ${lh.changes} new or changed`);
       if (dk.check) log(`  ${league} DraftKings props: ${dk.games} games, ${dk.lines.length} lines (over/under order check: ${dk.check.agree} agree, ${dk.check.disagree} disagree of ${dk.check.pairs} pairs; errors ${dk.errors})`);
       if (dk.check && dk.check.disagree > Math.max(2, dk.check.agree * 0.05)) log(`  !! ${league}: over/under order check is failing — prices may be on the wrong side`);
       const last = r.history.games.at(-1);
@@ -148,11 +211,32 @@ async function main() {
   // Track record: record today's suggested plays, grade finished ones. Never fails the update.
   try {
     const { runTrack } = await import('./lib/track.mjs'); // loaded here so a broken tracker cannot stop the update
-    const t = await runTrack({ dataDir: OUT, picksDir: join(ROOT, 'picks'), log });
+    const t = await runTrack({ dataDir: OUT, picksDir: join(ROOT, 'picks'), log, lineHist });
     const a = t.out.summary.overall.all;
     log(`track: recorded ${Object.entries(t.recorded).map(([k, v]) => `${k} ${v}`).join(', ')}; ${t.graded} newly graded; all-time ${a.wins}-${a.losses}-${a.pushes}`);
   } catch (err) {
     log(`track: FAILED (update continues) — ${err.stack || err}`);
+  }
+  // Private research archive (off unless ARCHIVE_REPO + ARCHIVE_TOKEN are set). Counts and a status word only are logged.
+  let archiveFailed = false;
+  if (!archive) log('research archive not configured');
+  else {
+    const r = await archive.finishPublish(guard, () => archive.runArchive(archiveCfg, { dataDir: OUT, lineHist, log, budget }), archiveCfg);
+    archiveFailed = r.failed;
+    if (r.failed) {
+      console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : 'WARNING: '}Research archive write failed (${r.message}). This run's new picks were NOT published or recorded: the site and track record stay as they were, and the next run tries again.`);
+      await summaryLine('archive: FAILED - this run published nothing new; the next run retries');
+    } else if (r.result.status !== 'off') {
+      meta.archive = { status: r.result.status, records: r.result.records, integrity: r.result.integrity, at: new Date().toISOString() };
+      await summaryLine(r.result.status === 'written' ? `archive: written, ${r.result.records} records, integrity ok` : 'archive: nothing new to record, integrity ok');
+    } else delete meta.archive;
+  }
+  if (!archiveFailed) {
+    // Housekeeping last, after the track record and the archive have read the full line history.
+    const c = compactHist(lineHist);
+    await saveHist(OUT, lineHist);
+    await writeJson(join(OUT, 'meta.json'), meta);
+    if (c.dropped || c.cut) log(`line history: ${c.cut} started game(s) cut to first + closing, ${c.dropped} old game(s) dropped`);
   }
   log(`done in ${((Date.now() - started) / 1000).toFixed(1)}s — ${httpStats.requests} requests, ${(httpStats.bytes / 1e6).toFixed(1)} MB, ${httpStats.retries} retries`);
   if (!okCount) process.exit(1);

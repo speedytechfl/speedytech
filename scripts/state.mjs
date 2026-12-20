@@ -16,7 +16,8 @@
 import { mkdir, readFile, writeFile, copyFile, readdir, appendFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLedger, ledgerTotal, ledgerGraded, pickLedger, ledgerLoss, ledgerHash } from './lib/ledger.mjs';
+import { isLedger, ledgerTotal, ledgerGraded, ledgerIntegrity, pickLedger, ledgerLoss, ledgerHash } from './lib/ledger.mjs';
+import { mergeHist, FILE as HIST_FILE } from './lib/linehist.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.env.OUT_DIR || join(ROOT, 'site', 'data'));
@@ -56,8 +57,12 @@ async function restore() {
   const candidates = [{ from: 'actions cache', ledger: local }, { from: 'data branch', ledger: branch }];
   // The published site is the last resort: only fetched when one of the others is missing.
   if (siteUrl && (!isLedger(local) || !isLedger(branch))) candidates.push({ from: 'published site', ledger: (await fetchJsonFrom(`${siteUrl}/data/track.json`))?.json || null });
-  for (const c of candidates) log(`track record in ${c.from}: ${isLedger(c.ledger) ? `${ledgerTotal(c.ledger)} picks (${ledgerGraded(c.ledger)} graded)` : 'none'}`);
+  // A copy that exists but cannot be read (cut short on disk) counts as missing: look at the published site too.
+  if (siteUrl && candidates.length === 2 && candidates.some((c) => ledgerIntegrity(c.ledger) === 'corrupt')) candidates.push({ from: 'published site', ledger: (await fetchJsonFrom(`${siteUrl}/data/track.json`))?.json || null });
+  for (const c of candidates) log(`track record in ${c.from}: ${isLedger(c.ledger) ? `${ledgerTotal(c.ledger)} picks (${ledgerGraded(c.ledger)} graded), revision ${c.ledger.rev ?? 'none'}, integrity ${ledgerIntegrity(c.ledger)}` : 'none'}`);
   const best = pickLedger(candidates);
+  for (const r of best?.rejected || []) annotate('warning', `The track record copy in the ${r.from} was not used: ${r.reason}.`);
+  if (best?.warning) annotate('warning', best.warning);
   if (best) {
     if (best.ledger !== local) { await writeFile(join(OUT, 'track.json'), JSON.stringify(best.ledger)); log(`track record restored from the ${best.from}`); }
     if (backup) await writeFile(backup, JSON.stringify(best.ledger));
@@ -66,6 +71,7 @@ async function restore() {
     if (await exists(join(OUT, 'track.json'))) annotate('warning', 'site/data/track.json exists but is unreadable and no other copy was found.');
   }
   await output('ledger_total', best ? best.score[0] : 0);
+  await output('ledger_rev', best?.ledger.rev ?? 0);
   await output('ledger_source', best ? best.from.replace(/ /g, '-') : 'none');
 
   // 2. Board files the cache did not bring back: take the last published copy, so a league
@@ -76,6 +82,15 @@ async function restore() {
       const got = await fetchJsonFrom(`${siteUrl}/data/${name}`);
       if (got) { await writeFile(join(OUT, name), got.text); log(`${name} restored from the published site`); }
     }
+  }
+
+  // 2b. Line history (what each book hung and when it changed): every copy's observations are kept.
+  {
+    let hist = await read(join(OUT, HIST_FILE));
+    const before = JSON.stringify(hist || null);
+    if (branchDir) hist = mergeHist(hist, await read(join(branchDir, HIST_FILE)));
+    if (siteUrl && !(hist && Object.keys(hist.games || {}).length)) hist = mergeHist(hist, (await fetchJsonFrom(`${siteUrl}/data/${HIST_FILE}`))?.json || null);
+    if (hist && JSON.stringify(hist) !== before && Object.keys(hist.games || {}).length) { await writeFile(join(OUT, HIST_FILE), JSON.stringify(hist)); log(`line history restored or merged: ${Object.keys(hist.games).length} games`); }
   }
 
   // 3. The Odds API state (what was pulled and spent today): the newest copy wins.
@@ -121,6 +136,13 @@ async function exportState() {
   if (isLedger(was) && ledgerTotal(now) < ledgerTotal(was)) { annotate('warning', 'The saved track record holds more picks than the new one: not overwriting it.'); await output('changed', 'false'); return; }
   await mkdir(join(branchDir, 'oddsapi'), { recursive: true });
   await writeFile(join(branchDir, 'track.json'), JSON.stringify(now));
+  // Line history travels with it (already public on the site). Saved when the ledger is saved, or at most hourly on its own.
+  try {
+    const a = await readFile(join(OUT, HIST_FILE), 'utf8');
+    let b = null; try { b = await readFile(join(branchDir, HIST_FILE), 'utf8'); } catch { /* new */ }
+    const age = b ? Date.now() - (Date.parse(JSON.parse(b).updatedAt || '') || 0) : Infinity;
+    if (a !== b && (changed || age > 3600000)) { await writeFile(join(branchDir, HIST_FILE), a); changed = true; }
+  } catch { /* no line history yet */ }
   let names = [];
   try { names = (await readdir(join(CACHE, 'oddsapi'))).filter((n) => n.endsWith('.json')); } catch { /* no key, no state */ }
   for (const name of names) {

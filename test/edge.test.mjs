@@ -225,3 +225,15 @@ test('known answers: de-vig, EV, Kelly and Wilson', () => {
   // A real arbitrage: +105 / +105 across two books returns 102.5 on 100 whichever side wins.
   const a = E.arbStakes(105, 105, 100); close(a.payout, 102.5); close(a.stakeOver, 50); assert.equal(a.isArb, true);
 });
+
+test('a lean is held when the estimated chance of its side is under 50%', () => {
+  const reasons = [{ key: 'season', label: 'Season', dir: 1, weight: 1 }, { key: 'dvp', label: 'Matchup', dir: 1, weight: 1 }];
+  assert.equal(E.supportedVerdict('over', { graded: 20, hits: 7, reasons }).verdict, 'over');
+  const held = E.supportedVerdict('over', { graded: 20, hits: 7, reasons, pSide: 0.449 });
+  assert.equal(held.verdict, 'none');
+  assert.match(held.held, /45%/);
+  assert.equal(E.supportedVerdict('over', { graded: 20, hits: 12, reasons, pSide: 0.5 }).verdict, 'over');
+  const u = reasons.map((x) => ({ ...x, dir: -1 }));
+  assert.equal(E.supportedVerdict('under', { graded: 20, hits: 12, reasons: u, pSide: 0.47 }).verdict, 'none');
+  assert.equal(E.supportedVerdict('under', { graded: 20, hits: 6, reasons: u, pSide: 0.61 }).verdict, 'under');
+});

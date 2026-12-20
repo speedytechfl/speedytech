@@ -4,7 +4,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLeague, findSecret, isLedger, MAX_FILE_BYTES, MAX_SITE_BYTES } from './lib/ledger.mjs';
+import { checkLeague, findSecret, findResearch, isLedger, MAX_FILE_BYTES, MAX_SITE_BYTES } from './lib/ledger.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = resolve(process.env.SITE_DIR || join(ROOT, 'site'));
@@ -20,7 +20,7 @@ async function walk(dir) {
   return out;
 }
 
-export async function verifySite(site = SITE, { secrets = [process.env.ODDS_API_KEY].filter(Boolean), now = Date.now() } = {}) {
+export async function verifySite(site = SITE, { secrets = [process.env.ODDS_API_KEY, process.env.ARCHIVE_TOKEN].filter(Boolean), now = Date.now() } = {}) {
   const errors = [], warnings = [];
   for (const f of ['index.html', 'app.js', 'app.css']) { try { if (!(await stat(join(site, f))).size) errors.push(`${f} is empty`); } catch { errors.push(`${f} is missing`); } }
   const data = join(site, 'data');
@@ -45,10 +45,15 @@ export async function verifySite(site = SITE, { secrets = [process.env.ODDS_API_
     total += size;
     const rel = relative(site, f);
     if (size > MAX_FILE_BYTES) errors.push(`${rel} is ${(size / 1e6).toFixed(1)} MB (limit ${MAX_FILE_BYTES / 1048576} MB; GitHub refuses 100 MB)`);
-    if (/\.(json|js|html|css|txt|md)$/.test(f)) {
-      const hit = findSecret(await readFile(f, 'utf8'), secrets);
+    let text = null;
+    if (/\.(json|js|html|css|txt|md|jsonl)$/.test(f)) {
+      text = await readFile(f, 'utf8');
+      const hit = findSecret(text, secrets);
       if (hit) errors.push(`${rel} contains ${hit}: refusing to publish`);
     }
+    // The private research archive (every offered market, shadow models, lab reports) must never be published.
+    const research = findResearch(rel, text);
+    if (research) errors.push(`${rel} is ${research}: refusing to publish (research data stays in the private archive)`);
   }
   if (total > MAX_SITE_BYTES) errors.push(`site is ${(total / 1e6).toFixed(0)} MB (limit ${MAX_SITE_BYTES / 1048576} MB)`);
   return { errors, warnings, totalBytes: total, leagues: good };

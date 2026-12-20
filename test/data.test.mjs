@@ -265,3 +265,69 @@ test('opponent report lists what the position did against that defense, game by 
   assert.equal(D.opponentReport(h, byName(h, 'Me'), 'passTD', null, 1.5), null);
   assert.equal(D.opponentReport(h, byName(h, 'Me'), 'tackles', 'OPP', 1.5), null); // not a quarterback stat
 });
+
+// ---------------------------------------------------------------------------
+// Games played with no stat line (explicit all-zero rows from the game roster)
+// ---------------------------------------------------------------------------
+const rostered = (h) => { for (const g of h.games) g.rc = 1; return h; };
+const setStart = (p, gi, st) => { p.g.find((r) => r[0] === gi)[2] = st; };
+
+test('a genuine zero in a normal role counts against the over; a game he barely played stays low-usage', () => {
+  // A receiver who usually sees about 7 targets. Game 8: he started and was never thrown to. Game 9: dressed, did not start, never used.
+  const games = [...Array.from({ length: 8 }, (_, gi) => ({ gi, targets: 7, rec: 5 })), { gi: 8 }, { gi: 9 }];
+  const h = rostered(league(10, { WR1: { pos: 'WR', games } }));
+  const p = byName(h, 'WR1');
+  setStart(p, 9, 0);
+  assert.deepEqual([...D.lowUsageGames(h, p).keys()], [9]);
+  assert.match(D.lowUsageGames(h, p).get(9), /no targets or carries \(he usually gets about 7\)/);
+  const row = D.buildRow(h, liveOf(), p, 'rec', 3.5, null, null);
+  assert.deepEqual([row.season.hits, row.season.misses], [8, 2]); // the raw column keeps every game he played: 80%, not 100%
+  assert.deepEqual([row.rec.hits, row.rec.misses, row.lowN], [8, 1, 1]); // the lean's record keeps the genuine zero, drops the idle game
+  assert.equal(D.participationOf(h, p, 8), 'zero');
+  assert.equal(D.participationOf(h, p, 0), 'line');
+});
+
+test('a backup who became the starter: his idle games do not set his "usual" workload', () => {
+  // Six games dressed and unused, then four starts with eight targets each.
+  const games = [...Array.from({ length: 6 }, (_, gi) => ({ gi })), ...Array.from({ length: 4 }, (_, i) => ({ gi: 6 + i, targets: 8, rec: 6 }))];
+  const h = rostered(league(10, { WR2: { pos: 'WR', games } }));
+  const p = byName(h, 'WR2');
+  for (let gi = 0; gi < 6; gi++) setStart(p, gi, 0);
+  assert.deepEqual([...D.lowUsageGames(h, p).keys()], [0, 1, 2, 3, 4, 5]); // judged against the games he was used in (8), not against zero
+  const row = D.buildRow(h, liveOf(), p, 'rec', 3.5, null, null);
+  assert.deepEqual([row.season.hits, row.season.misses], [4, 6]);
+  assert.deepEqual([row.rec.hits, row.rec.misses, row.lowN], [4, 0, 6]);
+  // A player who has never been used has no usual workload: nothing is flagged, his zeros are his record.
+  const h2 = rostered(league(5, { LS: { pos: 'TE', games: Array.from({ length: 5 }, (_, gi) => ({ gi })) } }));
+  const ls = byName(h2, 'LS');
+  for (let gi = 0; gi < 5; gi++) setStart(ls, gi, 0);
+  assert.equal(D.lowUsageGames(h2, ls).size, 0);
+  // Without a roster for the game the starter flag means nothing: an unused game is low-usage as before.
+  const h3 = league(10, { WR3: { pos: 'WR', games: [...Array.from({ length: 9 }, (_, gi) => ({ gi, targets: 7, rec: 5 })), { gi: 9 }] } });
+  assert.deepEqual([...D.lowUsageGames(h3, byName(h3, 'WR3')).keys()], [9]);
+});
+
+test('participation is five-way and unknown is never merged into zero or did-not-play', () => {
+  const h = league(5, { WR4: { pos: 'WR', games: [{ gi: 0, targets: 6, rec: 4 }, { gi: 1 }] } });
+  const p = byName(h, 'WR4');
+  h.games[0].rc = 1; h.games[1].rc = 1; h.games[2].rc = 1; // game 3: no roster; game 4: roster read but could not settle him
+  h.games[4].rc = 1; h.games[4].pu = [p.id];
+  p.u = [3, 4];
+  assert.equal(D.participationOf(h, p, 0), 'line');
+  assert.equal(D.participationOf(h, p, 1), 'zero'); // confirmed played, recorded nothing
+  assert.equal(D.participationOf(h, p, 2), 'dnp'); // roster read, he is not among those who played
+  assert.equal(D.participationOf(h, p, 3), 'unknown'); // roster unavailable
+  assert.equal(D.participationOf(h, p, 4), 'unknown'); // roster contradictory for him
+  assert.equal(D.participationOf(h, p, 99), 'missing'); // no such game in the data
+  assert.equal(D.unknownGames(p), 2);
+  const row = D.buildRow(h, liveOf(), p, 'rec', 3.5, null, null);
+  assert.equal(row.unknownN, 2); // counted and exposed...
+  assert.equal(row.season.hits + row.season.misses, 2); // ...and in no hit rate
+  // An all-zero row in a game whose roster was NOT read is just a line (nothing is claimed about it).
+  h.games[1].rc = undefined;
+  assert.equal(D.participationOf(h, p, 1), 'line');
+  // NBA and MLB box scores state did-not-play themselves.
+  const b = nba([{ d: '2026-11-01T00:00Z', h: 'AAA', a: 'BBB' }, { d: '2026-11-02T00:00Z', h: 'AAA', a: 'BBB' }], { G1: { team: 'AAA', pos: 'G', games: [{ gi: 0, min: 30, pts: 20 }] } });
+  const g1 = [...b.players.all.values()][0];
+  assert.deepEqual([D.participationOf(b, g1, 0), D.participationOf(b, g1, 1), D.unknownGames(g1)], ['line', 'dnp', 0]);
+});

@@ -146,7 +146,7 @@ export async function listSeasonGames(league, season, teams, cacheDir) {
 
 // ---- box scores -----------------------------------------------------------
 
-function nbaRows(box, sideOf) {
+export function nbaRows(box, sideOf) {
   const rows = [];
   for (const tp of box.players || []) {
     const team = tp.team.abbreviation;
@@ -157,7 +157,10 @@ function nbaRows(box, sideOf) {
       if (a.didNotPlay || !a.stats?.length) continue;
       const g = (key) => a.stats[k[key]];
       const min = num(g('minutes'));
-      // Unused bench players arrive as all zeros; a few seconds of real play can round to 0 minutes.
+      // Did-not-play is explicit in NBA box scores (didNotPlay, no stats). Checked on 80 games of 2026-27:
+      // an unused bench player can also arrive as 0 minutes and all zeros (coach's decision): not a game played.
+      // Minutes above 0 with nothing else is a game played (zeros count); 0 minutes with a real stat
+      // (a few seconds of play rounds down) is a game played too.
       if (min <= 0 && !a.stats.some((v) => /[1-9]/.test(String(v)))) continue;
       const [fgm, fga] = pair(g('fieldGoalsMade-fieldGoalsAttempted'), '-');
       const [fg3m, fg3a] = pair(g('threePointFieldGoalsMade-threePointFieldGoalsAttempted'), '-');
@@ -182,7 +185,7 @@ const NFL_MAP = {
   fumbles: { fumblesLost: 'fumLost' },
 };
 
-function nflRows(box, sideOf, statKeys) {
+export function nflRows(box, sideOf, statKeys) {
   const byId = new Map();
   for (const tp of box.players || []) {
     const team = tp.team.abbreviation;
@@ -211,31 +214,55 @@ function nflRows(box, sideOf, statKeys) {
   return [...byId.values()];
 }
 
+/** Participation records are rebuilt when this changes (older ones counted not-dressed players as "played"). */
+export const PART_VERSION = 2;
+
+/**
+ * Sort one team's ESPN game roster into who played, who did not, who started and who cannot be told.
+ * Pure (unit tested). Checked against all 211 games of the 2026 season:
+ *  - played: didNotPlay === false AND valid === true (every box-score line belongs to such an entry);
+ *  - did not play: didNotPlay === true, or not flagged but not valid and without a statistics record
+ *    (reserve lists and practice squad: 1,018 such entries in the season, none of them in a box score);
+ *  - unknown: anything else (contradictory or missing flags). Unknown is never turned into
+ *    "played" or "did not play".
+ * Returns null when the answer is not a full, flagged game roster.
+ */
+export function classifyRoster(entries) {
+  if (!Array.isArray(entries) || entries.length < 30) return null; // not a full game roster
+  if (!entries.some((e) => typeof e.didNotPlay === 'boolean')) return null; // field gone: do not guess
+  const out = { p: [], x: [], s: [], u: [] };
+  for (const e of entries) {
+    const id = String(e.playerId ?? '');
+    if (!id || id === '0') continue;
+    if (e.didNotPlay === false && e.valid === true) { out.p.push(id); if (e.starter === true) out.s.push(id); }
+    else if (e.didNotPlay === true || (e.didNotPlay === false && e.valid === false && !e.statistics)) out.x.push(id);
+    else out.u.push(id);
+  }
+  return out;
+}
+
 /**
  * Who took the field (NFL). The box score lists only players who recorded a stat, so a
- * missing line can mean "inactive" or "played and did nothing". ESPN's game roster says
- * which: `didNotPlay` is set for inactives and for players who dressed but never entered.
- * Returns { zero: [ids who played without a stat line], dnp: [ids who did not play] },
- * or null when the roster could not be read (the grader then says so instead of guessing).
+ * missing line can mean "inactive" or "played and did nothing". ESPN's game roster says which.
+ * Returns { v, at, teams: { ABBR: { p: [played], x: [did not play], s: [started], u: [unknown] } } },
+ * or null when either roster could not be read (callers then say "unknown" instead of guessing).
  */
-export async function fetchParticipation(league, gameId, competitors, rowIds) {
+export async function fetchParticipation(league, gameId, competitors, fetchJson = getJson) {
   if (league !== 'nfl' || !competitors?.length) return null;
   try {
-    const zero = [], dnp = [];
+    const teams = {};
     for (const c of competitors) {
-      const r = await getJson(`${CORE}/football/leagues/nfl/events/${gameId}/competitions/${gameId}/competitors/${c.team.id}/roster?limit=200`, { retries: 2 });
-      if (!Array.isArray(r.entries) || r.entries.length < 30) return null; // not a full game roster
-      if (!r.entries.some((e) => typeof e.didNotPlay === 'boolean')) return null; // field gone: do not guess
-      for (const e of r.entries) {
-        const id = String(e.playerId ?? '');
-        if (!id) continue;
-        if (e.didNotPlay === true) dnp.push(id);
-        else if (e.didNotPlay === false && !rowIds.has(id)) zero.push(id);
-      }
+      const r = await fetchJson(`${CORE}/football/leagues/nfl/events/${gameId}/competitions/${gameId}/competitors/${c.id}/roster?limit=200`, { retries: 2 });
+      const one = classifyRoster(r?.entries);
+      if (!one) return null;
+      teams[c.abbr] = one;
     }
-    return { zero, dnp };
+    return Object.keys(teams).length === 2 ? { v: PART_VERSION, at: Date.now(), teams } : null;
   } catch { return null; }
 }
+
+/** Older cache shape ({ zero, dnp }) and anything unreadable count as "no participation record". */
+export const partOk = (part) => Boolean(part && part.v === PART_VERSION && part.teams && Object.keys(part.teams).length === 2);
 
 export async function fetchGame(league, game, statKeys) {
   const d = await getJson(url(league, `summary?event=${game.id}`));
@@ -244,8 +271,8 @@ export async function fetchGame(league, game, statKeys) {
   for (const c of comp?.competitors || []) sideOf[c.team.abbreviation] = c.homeAway === 'home' ? 1 : 0;
   const rows = league === 'nba' ? nbaRows(d.boxscore || {}, sideOf) : nflRows(d.boxscore || {}, sideOf, statKeys);
   const score = (ha) => { const c = comp?.competitors.find((x) => x.homeAway === ha); return c ? num(c.score) : null; };
-  const part = rows.length ? await fetchParticipation(league, game.id, comp?.competitors, new Set(rows.map((r) => r.id))) : null;
-  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, part, fetchedAt: Date.now() };
+  const part = rows.length ? await fetchParticipation(league, game.id, (comp?.competitors || []).map((c) => ({ id: c.team.id, abbr: c.team.abbreviation }))) : null;
+  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, part, partAt: Date.now(), fetchedAt: Date.now() };
 }
 
 // ---- slate, rosters, injuries --------------------------------------------

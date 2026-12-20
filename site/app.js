@@ -631,6 +631,30 @@ function viewInjuries() {
 }
 
 // ---------- player ----------
+/** The player's next game at a glance: matchup, spread, total and the weather he plays in. */
+function gameBar(g, p, why, market) {
+  if (!g) return '';
+  const o = g.odds, home = g.home === p.t, opp = home ? g.away : g.home;
+  const sp = (v) => (v > 0 ? `+${v}` : `${v}`);
+  const mine = o && o.spread !== null && o.spread !== undefined ? (home ? o.spread : -o.spread) : null;
+  const w = g.weather, indoors = g.indoor === true || S.league === 'nba';
+  const rough = w && (/rain|snow|storm|wind|shower|sleet/i.test(w.text || '') || (w.temp !== null && w.temp !== undefined && w.temp <= 25));
+  const wf = why?.list?.find((x) => x.key === 'weather') || null, stat = market ? mlabel(market) : 'this stat';
+  const place = indoors ? (S.league === 'nfl' ? 'Dome' : 'Indoors') : 'Outdoors';
+  const factor = indoors ? 'Not a Factor' : !w ? 'Forecast Pending' : !rough ? 'Not a Factor' : wf?.dir < 0 ? `Factor: Hurts ${stat}` : wf?.dir > 0 ? `Factor: Helps ${stat}` : `Minor for ${stat}`;
+  const fCls = indoors || !w || !rough ? 'muted' : wf?.dir < 0 ? 'under' : wf?.dir > 0 ? 'over' : 'warn';
+  const wText = indoors ? place : w?.text ? `${w.text}${w.temp !== null && w.temp !== undefined ? `, ${w.temp}°F` : ''}` : w && w.temp !== null && w.temp !== undefined ? `${w.temp}°F` : 'No Forecast Yet';
+  const wTip = indoors ? 'Played indoors, so weather is not a factor.' : rough ? 'Rough weather usually trims passing and kicking and leans teams toward the run. It is already counted in the reasons below where it applies.' : w ? 'Nothing in the forecast that usually changes how a game is played.' : 'The forecast is posted a few days before the game. Check back closer to kickoff.';
+  const cell = (label, value, cls = '', tip = '', sub = '') => `<div class="gb-c"${tip ? ` data-tip="${esc(tip)}"` : ''}><label>${label}</label><b class="${cls}">${value}</b>${sub}</div>`;
+  return `<div class="gamebar">
+    ${cell('Next Game', `${logo(p.t)}<span class="${home ? 'home' : 'away'}">${home ? 'vs' : '@'}</span> ${logo(opp)}${esc(opp)}`, '', `${esc(g.away)} at ${esc(g.home)}${g.venue ? `, ${g.venue}` : ''}`)}
+    ${cell('Kickoff', esc(when(g.date))).replace('Kickoff', S.league === 'nfl' ? 'Kickoff' : S.league === 'nba' ? 'Tip-Off' : 'First Pitch')}
+    ${cell('Spread', mine === null ? '–' : `${esc(p.t)} ${sp(mine)}`, '', mine === null ? 'No spread posted yet.' : `${p.t} ${mine < 0 ? `favored by ${-mine}` : mine > 0 ? `underdogs by ${mine}` : 'in a pick’em game'}. A wide spread raises the chance starters sit late.`)}
+    ${cell('Game Total', o?.total ?? '–', '', o?.total ? 'The sportsbook’s over/under for both teams’ combined points. Background only: it is not a reason for either side of a player prop.' : 'No total posted yet.')}
+    ${cell(indoors ? 'Venue' : 'Weather · Outdoors', esc(wText), rough ? 'warn' : '', wTip, `<span class="gb-s ${fCls}">${esc(factor)}</span>`)}
+  </div>`;
+}
+
 function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const p = S.h.players[group]?.get(id);
   if (!p) { app.innerHTML = empty('Player Not Found', 'He has no games this season in this league.'); setTitle('Player'); return; }
@@ -693,6 +717,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const reasonSide = (x) => (x.dir ? (x.dir < 0 ? 'under' : 'over') : side);
   app.innerHTML = `<div class="phead"><img class="shot" src="${shot}" alt="" onerror="this.remove()"><div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
     <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div>
+  ${gameBar(game, p, why, market)}
   <div class="chips statchips">${markets.map((m) => `<span class="chip ${m.key === market.key ? 'on' : ''}" data-m="${m.key}">${mlabel(m)}</span>`).join('')}</div>
   <div class="controls">
     <label>Line <span class="stepper"><button id="dn" aria-label="Lower line">−</button><input id="ln" type="number" step="0.5" inputmode="decimal" value="${line}" aria-label="Line"><button id="up" aria-label="Raise line">+</button></span></label>
@@ -919,3 +944,11 @@ setInterval(freshness, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 window.addEventListener('hashchange', route);
 route();
+
+// Installed-app support (Add to Home Screen). Only on a real https site of its own: not in a
+// preview frame and not on a local file, where a service worker cannot run.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  let framed = true;
+  try { framed = window.top !== window; } catch { framed = true; }
+  if (!framed) navigator.serviceWorker.register('sw.js').catch(() => {});
+}

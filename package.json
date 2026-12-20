@@ -9,7 +9,10 @@
     "test": "node --test test/*.test.mjs",
     "serve": "node scripts/serve.mjs",
     "track": "node scripts/track.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "lab": "node scripts/lab.mjs",
+    "archive:verify": "node scripts/archive.mjs verify",
+    "archive:health": "node scripts/archive.mjs health"
   },
   "engines": {
     "node": ">=22"

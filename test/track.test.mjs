@@ -60,8 +60,8 @@ test('profitOf at plus and minus prices', () => {
 
 test('actualValue: final, did-not-play, and not-yet-final games', () => {
   const h = nflHistory();
-  assert.deepEqual(actualValue(h, { playerId: 'Q', marketKey: 'passYds', gameId: 'G2' }), { state: 'final', value: 200 });
-  assert.deepEqual(actualValue(h, { playerId: 'Q', marketKey: 'passRushYds', gameId: 'G2' }), { state: 'final', value: 212 });
+  assert.deepEqual(actualValue(h, { playerId: 'Q', marketKey: 'passYds', gameId: 'G2' }), { state: 'final', basis: 'line', value: 200 });
+  assert.deepEqual(actualValue(h, { playerId: 'Q', marketKey: 'passRushYds', gameId: 'G2' }), { state: 'final', basis: 'line', value: 212 });
   assert.equal(actualValue(h, { playerId: 'W', marketKey: 'rec', gameId: 'G2' }).state, 'void');
   assert.equal(actualValue(h, { playerId: 'Q', marketKey: 'passYds', gameId: 'G9' }).state, 'pending');
 });
@@ -467,7 +467,7 @@ test('NBA and MLB: no box-score line means did not play: void (never a zero)', (
     { id: 'P', n: 'Played', t: 'AAA', p: 'G', g: [[0, 1, 1, 30, 22, 5, 4, 3, 1, 0, 2, 8, 15, 7, 3, 4, 1, 4, 2]] },
     { id: 'D', n: 'Rested', t: 'AAA', p: 'F', g: [] },
   ] } } }, 'nba');
-  assert.deepEqual(actualValue(nba, { playerId: 'P', marketKey: 'pts', gameId: 'N1' }), { state: 'final', value: 22 });
+  assert.deepEqual(actualValue(nba, { playerId: 'P', marketKey: 'pts', gameId: 'N1' }), { state: 'final', basis: 'line', value: 22 });
   assert.equal(actualValue(nba, { playerId: 'P', marketKey: 'pra', gameId: 'N1' }).value, 31);
   const d = actualValue(nba, { playerId: 'D', marketKey: 'pts', gameId: 'N1' });
   assert.equal(d.state, 'void');
@@ -485,7 +485,7 @@ test('MLB: a listed starting pitcher who did not start is void', () => {
       { id: 'O', n: 'Opener Day', t: 'BBB', p: 'SP', g: [[0, 0, 0, 9, 4, 2, 1, 1, 0, 40, 12]] }, // came in as a reliever
     ] },
   } }, 'mlb');
-  assert.deepEqual(actualValue(mlb, { playerId: 'S', marketKey: 'pk', gameId: 'M1' }), { state: 'final', value: 7 });
+  assert.deepEqual(actualValue(mlb, { playerId: 'S', marketKey: 'pk', gameId: 'M1' }), { state: 'final', basis: 'line', value: 7 });
   const o = actualValue(mlb, { playerId: 'O', marketKey: 'pk', gameId: 'M1' });
   assert.equal(o.state, 'void');
   assert.match(o.note, /Did not start/);

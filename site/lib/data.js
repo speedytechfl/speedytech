@@ -73,15 +73,45 @@ export function lowUsageGames(h, player) {
   if (h.league === 'nfl' && NFL_SKILL.has(player.p)) {
     const idx = h.groups[player.group].idx, qb = player.p === 'QB';
     const use = (r) => (qb ? r[3 + idx.passAtt] || 0 : (r[3 + idx.targets] || 0) + (r[3 + idx.rushAtt] || 0));
-    const typical = median(player.g.map(use));
+    // His usual workload is judged on the games he was used in. The log also holds games he
+    // played without recording anything (explicit all-zero rows from the game roster): if those
+    // set the norm, a backup with six idle games and four starts would have a "usual" of nothing
+    // and his idle games would be counted against a starter's line.
+    const used = player.g.map(use).filter((u) => u > 0);
+    const typical = used.length ? median(used) : 0;
     for (const r of player.g) {
       if (!isLowUsage(qb ? 'qb' : 'skill', use(r), typical)) continue;
+      // A genuine zero in a normal role stays in the record: the game roster lists him as a
+      // starter, so he was on the field and simply was not thrown to or handed the ball.
+      // (Quarterbacks keep the attempts rule: a starter who throws three passes left the game.)
+      if (!qb && r[2] === 1 && h.games[r[0]]?.rc) continue;
       out.set(r[0], qb ? `Low-usage game: ${use(r) ? `only ${use(r)}` : 'no'} pass attempt${use(r) === 1 ? '' : 's'} (he usually throws about ${Math.round(typical)}).` : `Low-usage game: no targets or carries (he usually gets about ${Math.round(typical)}).`);
     }
   }
   player._low = out;
   return out;
 }
+/**
+ * What is known about a player in one finished game (by game index). Five states, never merged:
+ *  'line'    played, with a box-score line;
+ *  'zero'    confirmed played, recorded nothing (an all-zero row from the game roster);
+ *  'dnp'     confirmed did not play (inactive, or dressed and never entered);
+ *  'unknown' the game roster could not be read and he has no line: not a zero, not a did-not-play;
+ *  'missing' the game itself is not in the data.
+ * NBA and MLB box scores state did-not-play themselves, so "no line" there is 'dnp'.
+ */
+export function participationOf(h, player, gi) {
+  const game = h.games[gi];
+  if (!game) return 'missing';
+  const row = player.g.find((r) => r[0] === gi);
+  if (row) return h.league === 'nfl' && game.rc && !row.slice(3).some((v) => v) ? 'zero' : 'line';
+  if (h.league !== 'nfl') return 'dnp';
+  if (game.pu?.includes(player.id)) return 'unknown';
+  return game.rc ? 'dnp' : 'unknown';
+}
+/** How many finished games of his team have unknown participation for him (left out of every hit rate). */
+export const unknownGames = (player) => (Array.isArray(player.u) ? player.u.length : 0);
+
 /** The games a record should be judged on: low-usage games removed (unless that leaves nothing). */
 export function fullGames(games) {
   if (!games.some((x) => x.low)) return games;
@@ -222,6 +252,7 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
     mkt, ...e, lean: 'none',
     dvp, dvpTeams: h.dvpTeams, bucket,
     injury: live.injuryById.get(player.id) || null,
+    unknownN: unknownGames(player),
     teamGamesMissed: missedRecently(h, player),
     star: (player.group === STAR_WEIGHTS[h.league].group && starRanks(h).get(player.id)) || null,
   };
@@ -600,7 +631,14 @@ export function factors(h, live, row, games) {
   const pro = f.filter((x) => x.dir > 0).length, con = f.filter((x) => x.dir < 0).length;
   // A lean needs more than a score: enough games, and more than one thin reason behind it.
   const raw = verdictOf(score);
-  const sup = supportedVerdict(raw, { graded: sg, hits: rec.hits, reasons: f });
+  // The lean may not contradict the chance shown beside it: the record-based estimate and,
+  // where the book shows both prices, the more cautious estimate used for the price check.
+  let pSide = null;
+  if (raw !== 'none' && Number.isFinite(row.est)) {
+    const cautious = row.mkt ? (rec.hits + SIZING_PRIOR * row.base) / (sg + SIZING_PRIOR) : row.est;
+    pSide = raw === 'over' ? Math.min(row.est, cautious) : 1 - Math.max(row.est, cautious);
+  }
+  const sup = supportedVerdict(raw, { graded: sg, hits: rec.hits, reasons: f, pSide });
   f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight);
   if (sup.held) f.push({ key: 'thin', label: 'Not enough to lean on', dir: 0, weight: 0, text: sup.held });
   return { list: f, score, pro, con, verdict: sup.verdict, raw, held: sup.held };

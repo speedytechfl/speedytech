@@ -213,14 +213,19 @@ export function verdictOf(score, threshold = LEAN_THRESHOLD) {
  * A lean is held back (verdict 'none', with the reason in `held`) when
  *  - fewer than MIN_VERDICT_GAMES graded games stand behind it, or
  *  - only one counted reason points its way, unless that one reason is the season
- *    record itself and its 95% Wilson interval sits wholly on that side of 50%.
+ *    record itself and its 95% Wilson interval sits wholly on that side of 50%, or
+ *  - the estimated chance of that side (pSide, when known) is under 50%: a lean must
+ *    never contradict the probability shown beside it.
  */
 export const MIN_VERDICT_GAMES = 8;
-export function supportedVerdict(raw, { graded = 0, hits = 0, reasons = [] } = {}) {
+export function supportedVerdict(raw, { graded = 0, hits = 0, reasons = [], pSide = null } = {}) {
   if (raw !== 'over' && raw !== 'under') return { verdict: 'none', held: null };
   const want = raw === 'over' ? 1 : -1;
   if (graded < MIN_VERDICT_GAMES) {
     return { verdict: 'none', held: `The reasons add up to the ${raw}, but only ${graded} game${graded === 1 ? '' : 's'} this season can be judged against this line. That is too few to call a side, so no pick is given.` };
+  }
+  if (Number.isFinite(pSide) && pSide < 0.5) {
+    return { verdict: 'none', held: `The reasons add up to the ${raw}, but his season record against this line puts the estimated chance of the ${raw} at ${Math.round(pSide * 100)}%, under 50-50. The two disagree, so no pick is given.` };
   }
   const agree = reasons.filter((x) => x.dir === want && x.weight > 0);
   if (agree.length >= 2) return { verdict: raw, held: null };

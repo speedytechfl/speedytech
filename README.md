@@ -118,9 +118,25 @@ Check in this order:
 - **Win / loss:** against the saved line, from the final box score of that exact game.
 - **Push:** landed exactly on the line. Counted separately, not as a win or a loss.
 - **Void (left out of accuracy):** the player did not play, a listed starting pitcher did not start, or the game was postponed.
-- **NFL only:** box scores list just the players who recorded a stat. If a player has no line, ESPN's game roster decides: played with no stat is graded as 0; did not play is void. If that roster cannot be read, the pick is void and marked "not confirmed" rather than guessed.
+- **NFL only:** box scores list just the players who recorded a stat. If a player has no line, ESPN's game roster decides: played with no stat is graded as 0; did not play is void. If that roster cannot be read, or cannot settle that player, the pick is void and marked "not confirmed" rather than guessed. Five states are kept apart everywhere: played with a stat line, confirmed played with zero, confirmed did not play, unknown, and missing data. Unknown is never turned into a zero or a did-not-play.
+- **NFL game logs** use the same rosters: a player who played and recorded nothing gets an all-zero game in his log, so a hit rate is no longer taken only from the games where he happened to catch a pass. Two exceptions: a quarterback with no pass and no run is "unknown" (the roster marks dressed backups as having played), and games whose roster could not be read are left out of hit rates and counted per player.
 - Accuracy is wins ÷ (wins + losses). Under 30 graded picks is labelled "too few to judge".
-- Saved entries in the `picks/` folder are graded the same way. An entry with a push or a void is marked "needs manual check" because pick'em apps reduce those payouts and the reduced payout is not guessed.
+- **Every number is forward-tested:** each pick was written down before its game and graded after it. Nothing is a backtest. A recorded pick is append-only: later runs may add its closing line and its result, never change the pick. Each pick stores a prediction id, the model version, the platform, the line, both prices, when the price was seen, the model's probability and the market's no-vig probability (blank when there was no two-sided price; never guessed, and −110 is never assumed).
+- **Closing line value** compares the saved line with the last line the same sportsbook hung before the start. **Flat-unit profit** assumes 1 unit on every pick that had a price, at that price; picks without a price are left out.
+- **Break-even and sample size** are calculated, not typed in: a 6-pick flex paying 25× / 2× / 0.4× breaks even at 54.206% per leg, and telling a true 56% from that takes about 4,757 independent picks (one-sided 5% test, 80% power) or 6,041 (two-sided). Picks on the same game move together, so the real number is higher.
+- Saved entries in the `picks/` folder are graded the same way, leg by leg (win / loss / tie / did not play). An entry that stores its own payout table is paid from that table, including the reduced table for a tie or a did-not-play if the entry stores one. An entry without a table is read against the built-in one and labelled "assumed payout table"; with a tie or a did-not-play and no stored rule it is "needs manual check" and the payout is not guessed. Entry returns are reported separately from leg accuracy.
+
+New entries can carry their own table (all of this is optional; existing files keep working):
+
+```json
+{ "name": "A", "platform": "PrizePicks", "entryType": "flex", "stake": 1,
+  "payout": { "asOf": "2026-12-20", "source": "entry slip",
+              "table": { "6": 25, "5": 2, "4": 0.4 },
+              "reduced": { "5": { "5": 10, "4": 2, "3": 0.4 } } },
+  "legs": [ ... ] }
+```
+
+`table` is hits → multiple of the stake; `reduced` is the table the app pays when a tie or a did-not-play leaves that many live picks.
 
 ---
 
@@ -142,6 +158,87 @@ No accounts are scraped and nothing is placed anywhere. The site only reads.
 
 ---
 
+## Private research archive (optional, free)
+
+This repository is **public**, and so is everything in it: every branch (including `data`), the published site, workflow logs and run summaries. The research archive is therefore kept somewhere else: a separate **private** repository. Until you set it up the archive is simply off (each run logs `research archive not configured`) and the site works as before.
+
+**What goes where**
+
+| Public (this repository, the site) | Private (the archive repository only) |
+|---|---|
+| The site, the board, hit rates | Every offered player-market, recorded before its game (not only the picks) |
+| The track record of public picks (`track.json`) | Market snapshots: first seen, 24 h, 6 h, 90 min, 30 min, 5 min before, and closing |
+| Line history of current lines (`linehist.json`) | Experimental ("shadow") model probabilities and the experiment registry |
+| Odds API usage for the day | Lab reports and the archive health report |
+
+Nothing from the right-hand column is written under `site/`, to any branch of this repository, to its caches, logs or run summaries. The pre-publish check refuses to publish if such a file ever appears under `site/`. A public run shows one line only: `archive: written, N records, integrity ok`.
+
+**Cost:** nothing. A private GitHub repository is free, and the archive grows by roughly 10 to 30 MB a month (a few hundred MB a year; GitHub asks repositories to stay under about 1 GB, so plan a tidy-up or a move after two to three years). No paid service is used or switched on.
+
+### Set it up: four steps, about ten minutes
+
+**1. The private repository.** Create `speedytech-archive` under the same account, **Private**, empty (no README). Leave everything else as it is.
+
+**2. A token that can write to that one repository and nothing else.**
+GitHub (top right, your picture) → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+- Token name: `speedy archive writer`. Expiration: up to one year (put a reminder in your calendar; when it expires the site keeps its last published state and a warning appears until you replace it).
+- Resource owner: the account that owns `speedytech-archive`.
+- Repository access: **Only select repositories** → pick `speedytech-archive` and nothing else.
+- Permissions → Repository permissions → **Contents: Read and write**. Leave every other permission at "No access".
+- **Generate token** and copy it. Paste it only into the GitHub box in step 3. Never into a chat, an email or a file.
+
+**3. An environment that only the default branch can use.** In **this** repository: **Settings** → **Environments** → **New environment** → name it exactly `archive` → **Configure environment**.
+- **Deployment branches and tags** → choose **Selected branches and tags** → **Add deployment branch or tag rule** → type the name of this repository's default branch exactly (today that is `claude/intelligent-cori-bn2fa3`; see **Settings → General → Default branch**) → **Add rule**. No other branch, no pull request and no fork can then read the token. If you later change the default branch, change this rule to match, or the update job will be refused.
+- **Environment secrets** → **Add environment secret** → Name: `ARCHIVE_TOKEN` → Value: paste the token → **Add secret**.
+- Do not add required reviewers (the update runs on a timer and would wait for a click every time).
+
+**4. Tell the workflow where the archive is.** **Settings** → **Secrets and variables** → **Actions** → **Variables** tab → **New repository variable** → Name: `ARCHIVE_REPO` → Value: `speedytechfl/speedytech-archive` → **Add variable**.
+
+Then **Actions → Update data and publish → Run workflow**.
+
+**Check the first write.** Open that run and scroll to its summary: it must say `archive: written, N records, integrity ok` (N is at least 1). Then open the private repository: it now has `index.json`, `HEALTH.md`, `registry.json` and an `archive/` folder, and a second branch named `backup`. Nothing about its contents appears in the public run.
+
+### How it protects itself
+
+- **Append-only.** Each run adds one small compressed file under `archive/YYYY-MM/` and one line to that month's `manifest.jsonl` (record counts, the file's SHA-256, and a hash chained to the line before it). Files are never rewritten and the repository is never force-pushed, so its commit history is itself a record. (One file per run rather than one growing file per month: rewriting a month's file every ten minutes would bloat the repository by hundreds of MB a day.)
+- **Checked every run.** Before writing and again after, the manifests, file hashes and the chain are verified. A cut-short file, a missing file, an edited record or a removed line is caught.
+- **Backup inside the private repository.** The `backup` branch moves forward only after a run has passed its integrity check, and each finished month gets a tag (`month-2026-12`). If a bad commit lands on `main`, the next run restores from `backup` (as a new commit; nothing is erased) and says so.
+- **Fail closed.** If the archive is set up and a write fails (token expired, GitHub down, integrity check failed), that run publishes **nothing new**: the site and the track record stay exactly as they were, a warning says why, and the next run tries again. A pick can never be published without its original prediction being archived.
+- **Second copy as a workflow artifact:** only when this workflow runs in a *private* repository (kept 90 days, the maximum). In this public repository the step never runs, because artifacts of a public repository can be downloaded by any signed-in GitHub user.
+- **A copy outside GitHub** (your computer, or a storage bucket) is a sensible later addition: `git clone` the private repository on a schedule. Not set up, and nothing paid is needed for it.
+
+### Looking at it (on your own computer, never in the workflow)
+
+```
+git clone https://github.com/speedytechfl/speedytech-archive.git ../speedytech-archive
+npm run archive:verify -- --dir ../speedytech-archive    # integrity of files, manifests and the hash chain
+npm run archive:health -- --dir ../speedytech-archive    # the health report (also in HEALTH.md there)
+npm run lab -- --dir ../speedytech-archive               # internal model comparison
+```
+
+The health report shows: unique props recorded, market snapshots, graded predictions, missing-data percentage (by snapshot mark and by participation state), last successful write, integrity status, estimated monthly growth from the last 7 days, and Odds API credits used this month with credits remaining. These commands refuse to run inside a workflow and refuse a folder inside this project.
+
+**Model lab rules.** A model is registered in the private `registry.json` *before* its results are looked at (definition, primary metric = log loss against the no-vig market, eligible universe, forward start date, minimum sample; a blank template is in `scripts/lab/registry.template.json`). Results before a model's forward date are labelled exploratory and cannot justify anything. The report gives coverage and abstention next to accuracy, scores every model on the same predictions, uses intervals that resample whole games, corrects for every model ever registered (Holm), and prints "promote" only when every criterion holds after that correction. The same prop on a sportsbook and four apps counts once.
+
+### Market snapshots and credits
+
+Sportsbook lines come free with every update (about every ten minutes), so their snapshots are usually filled. A mark is filled only by a real observation close to it (within a quarter of its distance, at least ten minutes) and is stored with its actual time; otherwise it is recorded as missing. Nothing is interpolated.
+
+Pick'em app lines are pulled once a day, so most app marks are missing by design. Fuller app snapshots would cost **markets × regions credits per game per pull**: with 4 stat types and 1 region that is 4 credits a game, so six snapshots for a 13-game NFL Sunday would be about 312 credits, most of a free month. The budget is unchanged; this needs a paid plan and your decision (see the roadmap).
+
+---
+
+## Before charging for anything (roadmap; each item needs your approval, nothing is switched on)
+
+1. **Move the site off GitHub Pages.** GitHub Pages is not allowed to be used as free hosting for an online business or paid service. Before taking money, move the site to commercial hosting (Cloudflare Pages, Netlify, Vercel or similar; free and low-cost tiers exist). The site is plain files, so the move is small; the updater can stay on GitHub Actions or move with it.
+2. **Data licensing review.** The site reads ESPN's public feeds, the MLB Stats API and The Odds API. Their terms for commercial use differ from personal use; have them checked, and replace any source that does not allow it with a licensed feed.
+3. **A paid odds plan**, if you want snapshots of app lines through the day or more books. The updater's budget scales with the balance the API reports; no code change is needed.
+4. **Move the repository (or at least the updater) private**, so the prediction engine itself is not public. The archive is already private; this would also allow the 90-day artifact copy.
+5. **An off-GitHub copy of the archive** on a schedule.
+6. **Legal basics** for a paid picks product: terms, age and location rules, responsible-gambling wording.
+
+---
+
 ## For a developer
 
 Node 22, no dependencies.
@@ -151,7 +248,11 @@ npm run update   # fetch data into site/data (set ODDS_API_KEY in the environmen
 npm run serve    # http://localhost:8080
 npm test
 npm run verify   # the same pre-publish check the workflow runs
+npm run lab | archive:verify | archive:health -- --dir <checkout of the private archive>
 ```
+
+- Archive settings: repository variable `ARCHIVE_REPO` (`owner/name`), environment secret `ARCHIVE_TOKEN` in the environment `archive`. For local work: `ARCHIVE_DIR` alone makes a plain-folder archive outside the project; `ARCHIVE_REMOTE` points at any git remote (tests use a local bare repository). `scripts/lib/archive.mjs` writes it, `scripts/lib/linehist.mjs` keeps line history, `scripts/lib/stats.mjs` holds the scoring arithmetic, `scripts/lib/lab.mjs` the model lab.
+- `MODEL_VERSION` in `scripts/lib/track.mjs` must be raised whenever anything that changes a probability or a lean changes (the rule is written above the constant).
 
 - `scripts/update.mjs` fetches and builds; `scripts/lib/track.mjs` records and grades; `scripts/lib/oddsapi.mjs` holds the credit budget.
 - `scripts/state.mjs` carries the track record between runs; `scripts/verify.mjs` is the gate before publishing.

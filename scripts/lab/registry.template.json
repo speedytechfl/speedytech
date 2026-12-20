@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "note": "TEMPLATE (public-safe, no results). The real registry is registry.json in the PRIVATE research archive; a new archive starts with the built-in models registered on its first day. Register a model there BEFORE looking at its results. Never delete or edit an entry: retire it with status \"retired\". The lab counts every entry ever registered when it corrects for multiple comparisons.",
+  "baseline": "mkt",
+  "models": [
+    {
+      "id": "example-id",
+      "definition": "One sentence a stranger could reimplement the model from: inputs, formula, constants.",
+      "primaryMetric": "log loss minus the no-vig market log loss, on the common eligible universe (negative is better)",
+      "universe": "first prediction per event-market; eligible (elig) markets; settled win or loss on the over at the recorded line",
+      "registeredAt": "YYYY-MM-DD",
+      "forwardFrom": "YYYY-MM-DD (on or after registeredAt: only predictions from this date count; earlier ones are exploratory)",
+      "minSample": 1000,
+      "status": "registered"
+    }
+  ]
+}
