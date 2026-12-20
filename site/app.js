@@ -261,6 +261,10 @@ function viewBoard() {
   if (b.minG) rows = rows.filter((r) => r.games >= b.minG);
   if (b.strong) rows = rows.filter((r) => r.rec.rate !== null && r.rec.hits + r.rec.misses >= 5 && (r.rec.rate >= 0.65 || r.rec.rate <= 0.35));
   if (b.healthy) rows = rows.filter((r) => !r.injury);
+  // Players who are not expected to play stay off the list. Typing a name in the filter (or the search box) still finds them.
+  const beforeActive = rows.length;
+  if (!b.q) rows = rows.filter((r) => !D.isInactive(r));
+  const hiddenInactive = beforeActive - rows.length;
   const stars = S.pop === 'stars';
   const everyone = rows; // the strongest cases look at every player, not only the popular ones
   if (stars && b.market !== 'all' && !D.isOffenseMarket(S.league, b.market)) b.market = b.source !== 'ref' ? 'all' : cfg.markets[0].key;
@@ -302,7 +306,7 @@ function viewBoard() {
     <select id="ming" aria-label="Games played" data-tip="Hide players with too few games this season for the record to mean much">${[[0, 'Any Games Played'], [5, '5+ Games'], [8, '8+ Games'], [10, '10+ Games'], [12, '12+ Games']].map(([v, l]) => `<option value="${v}" ${b.minG === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <span class="chip ${b.strong ? 'on' : ''}" id="strong" data-tip="Only props he has gone over at least 65% of the time, or at most 35% of the time, this season">Strong Records</span>
     <span class="chip ${b.healthy ? 'on' : ''}" id="healthy" data-tip="Hide players on the injury report">Hide Injured</span>
-    <span class="count">${b.side === 'all' ? `${plural(rows.length, 'prop')}: ${plural(nOver, 'over')}, ${nNone} no lean, ${plural(nUnder, 'under')}.${nUnder && nOver + nNone > 8 && !phone ? ' <a href="#" id="jumpu" class="link">Jump to Unders</a>' : ''}` : plural(rows.length, 'prop')}</span>
+    <span class="count">${b.side === 'all' ? `${plural(rows.length, 'prop')}: ${plural(nOver, 'over')}, ${nNone} no lean, ${plural(nUnder, 'under')}.${hiddenInactive ? ` <span data-tip="Players on injured reserve, ruled out, suspended or off the active roster are left off this list. Type a name in the filter or the search box to see one.">Inactive players hidden.</span>` : ''}${nUnder && nOver + nNone > 8 && !phone ? ' <a href="#" id="jumpu" class="link">Jump to Unders</a>' : ''}` : plural(rows.length, 'prop')}</span>
   </div>
   ${old ? `<div class="banner"><b>Old lines, confirm in the app.</b> ${esc(appName)} lines were last pulled ${ago(S.live.lines.oddsApi?.updatedAt)}.</div>` : ''}
   ${rows.length && phone ? `<div class="controls"><label>Sort <select id="msort">${[['pop', 'Most Popular'], ['why', 'Strongest Reasons'], ['l10', 'Last 10 Hit Rate'], ['season', 'Season Hit Rate'], ['edge', 'Record Edge']].map(([k, l]) => `<option value="${k}" ${b.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div><div class="pcards">${rows.slice(0, Math.min(b.limit, 120)).map(boardCard(priced)).join('')}</div>${rows.length > 120 ? `<p class="note">Showing the first 120 of ${rows.length}. Pick a game or a stat to narrow it down.</p>` : ''}` : rows.length ? `<div class="table-wrap"><table><thead><tr>
@@ -504,7 +508,7 @@ function viewPickem() {
   const manual = app0 === 'manual', appName = manual ? 'your app' : app0;
   const play = PLAYS.find((x) => x.key === S.play) || PLAYS[0], be = breakEven(play);
   const old = !manual && appsOld(), api = S.live.lines?.oddsApi;
-  const rows = (manual ? D.bookRows(S.h, S.live) : D.appRows(S.h, S.live, app0)).filter((r) => S.pop !== 'stars' || D.isStarRow(S.h, r)).filter((r) => inSlot(r.game)).map((r0) => {
+  const rows = (manual ? D.bookRows(S.h, S.live) : D.appRows(S.h, S.live, app0)).filter((r) => !D.isInactive(r)).filter((r) => S.pop !== 'stars' || D.isStarRow(S.h, r)).filter((r) => inSlot(r.game)).map((r0) => {
     const k = `${S.league}|${r0.player.id}|${r0.marketKey}`, gid = r0.game?.id || '';
     const typed = S.theirs[k]?.gid === gid ? S.theirs[k].line : null;
     const book = manual ? r0.line : r0.bookLine, appLine = manual ? null : r0.line, theirs = typed ?? appLine;

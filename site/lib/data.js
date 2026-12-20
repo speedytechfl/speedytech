@@ -263,6 +263,25 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
   return row;
 }
 
+/**
+ * Is this player not expected to play? Such rows are kept off the lists (he stays searchable).
+ *  - his roster status says he is not on the active roster (injured reserve, practice squad...) and nobody has
+ *    posted a line for him ("Day-To-Day" is not such a status), or
+ *  - the injury report lists him as out, on a reserve list or suspended, or
+ *  - no sportsbook has posted a line for him and he has missed all of his team's last five games.
+ * Questionable, doubtful and day-to-day players stay: they may well play.
+ */
+export const OUT_STATUS = /^(out|injured reserve|suspension|suspended|physically unable|non-football|reserve|ir\b)/i;
+export const OFF_ROSTER = /practice squad|reserve|injured|suspend|exempt|waived|retired|free agent|physically unable|non-football/i;
+export function isInactive(row) {
+  if (!row?.player) return false;
+  // A sportsbook or app that has posted a line for him expects him to play (e.g. a practice-squad call-up).
+  if (OFF_ROSTER.test(String(row.player.rs || '')) && !row.lineRec && !row.app) return true;
+  if (row.injury && OUT_STATUS.test(String(row.injury.status || '').trim())) return true;
+  if (!row.lineRec && !row.app && row.teamGamesMissed >= 5) return true;
+  return false;
+}
+
 /** How many of the team's last 5 games the player did not appear in. */
 function missedRecently(h, player) {
   const teamGames = [];

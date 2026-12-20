@@ -331,3 +331,16 @@ test('participation is five-way and unknown is never merged into zero or did-not
   const g1 = [...b.players.all.values()][0];
   assert.deepEqual([D.participationOf(b, g1, 0), D.participationOf(b, g1, 1), D.unknownGames(g1)], ['line', 'dnp', 0]);
 });
+
+test('isInactive: off-roster, ruled-out and long-absent unlined players are inactive; questionable players are not', () => {
+  const p = { id: '1', n: 'A', t: 'AAA' };
+  assert.equal(D.isInactive({ player: p, injury: null, lineRec: { books: [] }, teamGamesMissed: 0 }), false);
+  assert.equal(D.isInactive({ player: { ...p, rs: 'Practice Squad' }, injury: null, lineRec: null }), true);
+  assert.equal(D.isInactive({ player: { ...p, rs: 'Practice Squad' }, injury: null, lineRec: { books: [] } }), false);
+  assert.equal(D.isInactive({ player: { ...p, rs: 'Day-To-Day' }, injury: null, lineRec: null, teamGamesMissed: 0 }), false);
+  for (const status of ['Out', 'Injured Reserve', 'Suspension']) assert.equal(D.isInactive({ player: p, injury: { status }, lineRec: { books: [] } }), true, status);
+  for (const status of ['Questionable', 'Doubtful', 'Day-To-Day', 'Probable']) assert.equal(D.isInactive({ player: p, injury: { status }, lineRec: { books: [] } }), false, status);
+  assert.equal(D.isInactive({ player: p, injury: null, lineRec: null, teamGamesMissed: 5 }), true);
+  assert.equal(D.isInactive({ player: p, injury: null, lineRec: { books: [] }, teamGamesMissed: 5 }), false);
+  assert.equal(D.isInactive({ player: p, injury: null, lineRec: null, teamGamesMissed: 4 }), false);
+});
