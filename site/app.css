@@ -137,3 +137,5 @@ a.over { color: #fff; text-decoration: underline; text-decoration-color: var(--a
 .minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .mini { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 11px; cursor: pointer; } .mini.on { border-color: var(--accent); } .mini:hover { background: var(--panel2); }
 .mini-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+
+.star{color:#fff;font-weight:700;background:var(--accent);border-radius:999px;padding:1px 7px;font-size:11px}

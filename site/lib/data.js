@@ -102,6 +102,41 @@ export function nextGameFor(live, team) {
   return live.slate.find((g) => (g.home === team || g.away === team) && g.state !== 'post' && Date.parse(g.date) > now - 5 * 3600000) || null;
 }
 
+// ---------- popular offensive players ----------
+// No public feed publishes how much is bet on each player, so popularity is
+// approximated by recent offensive production (last 15 games; 60 in baseball): the players who
+// carry the most offense are the ones the books post the most props for and
+// the public bets the most.
+const NOT_OFFENSE = { nba: new Set(['stl', 'blk', 'stocks', 'tov', 'min']), nfl: new Set(['tackles', 'sacks', 'fgm', 'kickPts', 'passInt']), mlb: new Set(['k', 'pk', 'pouts', 'ph', 'per', 'pbb']) };
+const STAR_WEIGHTS = {
+  nba: { group: 'all', w: { pts: 1, reb: 0.7, ast: 1, fg3m: 0.5 } },
+  nfl: { group: 'all', pos: new Set(['QB', 'RB', 'WR', 'TE', 'FB']), w: { passYds: 0.04, passTD: 4, rushYds: 0.1, recYds: 0.1, rushTD: 6, recTD: 6, rec: 0.5 } },
+  mlb: { group: 'bat', last: 60, w: { tb: 1, r: 1, rbi: 1, bb: 0.5, sb: 1 } },
+};
+export const STAR_COUNT = { nba: 75, nfl: 90, mlb: 100 };
+export const isOffenseMarket = (league, key) => !NOT_OFFENSE[league]?.has(key);
+
+/** Map of player id -> rank (1 = biggest offensive name) for one league. */
+export function starRanks(h) {
+  if (h._stars) return h._stars;
+  const cfg = STAR_WEIGHTS[h.league], grp = h.groups[cfg.group];
+  const terms = Object.entries(cfg.w).map(([k, w]) => [grp.idx[k], w]).filter(([i]) => i !== undefined);
+  const scored = [];
+  for (const p of h.players[cfg.group].values()) {
+    if (cfg.pos && !cfg.pos.has(p.p)) continue;
+    const rows = p.g.slice(-(cfg.last || 15));
+    if (rows.length < (cfg.last ? 30 : 5)) continue;
+    let total = 0;
+    for (const r of rows) for (const [i, w] of terms) total += (r[3 + i] || 0) * w;
+    scored.push([p.id, total / rows.length]);
+  }
+  scored.sort((a, b) => b[1] - a[1]);
+  h._stars = new Map(scored.map(([id], i) => [id, i + 1]));
+  return h._stars;
+}
+/** True when the row is an offensive stat for one of the league's top offensive players. */
+export const isStarRow = (h, r) => r.star !== null && r.star <= STAR_COUNT[h.league] && isOffenseMarket(h.league, r.marketKey);
+
 /** One props-board row: everything about a player/market/line. */
 export function buildRow(h, live, player, marketKey, line, lineRec, game) {
   const games = relevantGames(h, player, marketKey);
@@ -124,6 +159,7 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
     dvp, dvpTeams: h.dvpTeams, bucket,
     injury: live.injuryById.get(player.id) || null,
     teamGamesMissed: missedRecently(h, player),
+    star: (player.group === STAR_WEIGHTS[h.league].group && starRanks(h).get(player.id)) || null,
   };
   row.why = factors(h, live, row, games);
   row.bet = bestBet(row);
@@ -195,7 +231,8 @@ export function searchPlayers(h, q, limit = 12) {
   if (needle.length < 2) return [];
   const out = [];
   for (const [g, map] of Object.entries(h.players)) for (const p of map.values()) if (p.n.toLowerCase().includes(needle)) out.push(p);
-  return out.sort((a, b) => b.g.length - a.g.length).slice(0, limit);
+  const st = starRanks(h), rk = (p) => (p.group === STAR_WEIGHTS[h.league].group && st.get(p.id)) || 1e9;
+  return out.sort((a, b) => rk(a) - rk(b) || b.g.length - a.g.length).slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------
