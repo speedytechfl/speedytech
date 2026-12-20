@@ -1,6 +1,6 @@
 import { LEAGUES, LEAGUE_KEYS, bucketOf } from './lib/markets.js';
 import * as D from './lib/data.js';
-import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, kellyFraction, mean } from './lib/edge.js';
+import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, kellyFraction, mean, arbStakes } from './lib/edge.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -13,8 +13,8 @@ const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour:
 const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
-const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'why', dir: -1, limit: 250 }, breakEven: store.get('breakEven', 0.5425), theirs: store.get('theirs', {}) };
-const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries']];
+const S = { meta: null, league: null, view: null, h: null, live: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'why', dir: -1, limit: 250 }, breakEven: store.get('breakEven', 0.5425), unit: store.get('unit', 10), theirs: store.get('theirs', {}) };
+const VIEWS = [['props', 'Props board'], ['pickem', "Pick'em edge"], ['arbs', 'Arbs & middles'], ['games', 'Games & odds'], ['defense', 'Defense vs position'], ['injuries', 'Injuries']];
 
 // ---------- small render helpers ----------
 const logo = (t) => (S.h.teams[t]?.logo ? `<img class="logo" src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" onerror="this.remove()">` : '');
@@ -64,7 +64,7 @@ async function route() {
     S.board.market = 'all'; S.board.game = 'all'; S.board.q = ''; S.board.side = 'all';
     if (!D.bookRows(S.h, S.live).length) { S.board.source = 'ref'; } else S.board.source = 'book';
   }
-  const fn = { props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5]) }[S.view] || viewBoard;
+  const fn = { props: viewBoard, pickem: viewPickem, arbs: viewArbs, games: viewGames, defense: viewDefense, injuries: viewInjuries, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5]) }[S.view] || viewBoard;
   window.scrollTo(0, 0);
   fn();
 }
@@ -94,7 +94,7 @@ function stateBanner() {
 }
 
 // ---------- props board ----------
-const SORTS = { player: (r) => r.player.n, line: (r) => r.line, l5: (r) => r.l5.rate, l10: (r) => r.l10.rate, l20: (r) => r.l20.rate, season: (r) => r.season.rate, vs: (r) => r.vsOpp?.rate ?? null, split: (r) => r.split?.rate ?? null, avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, why: (r) => Math.abs(r.why.score), dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
+const SORTS = { player: (r) => r.player.n, line: (r) => r.line, l5: (r) => r.l5.rate, l10: (r) => r.l10.rate, l20: (r) => r.l20.rate, season: (r) => r.season.rate, vs: (r) => r.vsOpp?.rate ?? null, split: (r) => r.split?.rate ?? null, avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, why: (r) => Math.abs(r.why.score), play: (r) => (r.bet ? r.bet.units * 10 + Math.max(0, r.bet.ev) : null), dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
 function viewBoard() {
   const b = S.board, cfg = S.h.cfg;
   if (b.source === 'ref' && b.market === 'all') b.market = cfg.markets[0].key;
@@ -126,6 +126,7 @@ function viewBoard() {
     ${th('l5', 'L5', 'c')}${th('l10', 'L10', 'c')}${th('l20', 'L20', 'c')}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c', 'Games against this opponent this season')}${th('split', 'H/A', 'c', 'Only home games if he is home next, only away games if away')}
     ${th('avg', 'L10 avg', 'n', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c')}${th('dvp', 'Opp', 'c', 'How much the opponent allows to this position in this stat. Green = generous, red = stingy.')}
     ${th('why', 'Reasons', 'c', 'How many independent factors point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top reasons; open the player for all of them.')}
+    ${priced ? th('play', 'Play', 'c', 'Suggested stake in units (1 unit = 1% of bankroll) from quarter-Kelly on the conservative estimate, at the posted price. Pass = the price does not pay enough for the estimated chance.') : ''}
     ${th('edge', 'Edge', 'n', priced ? 'Season hit rate shrunk toward the market probability, minus the market probability. Positive leans over.' : 'Season hit rate shrunk toward 50%, minus 50%. No price is published, so this is a lean, not an expected value.')}
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="small muted" style="text-align:center"><a href="#" id="more" class="over">Show all ${rows.length}</a></p>` : ''}`
     : `<div class="empty"><h3>Nothing to show</h3>${b.source === 'book' ? 'No sportsbook lines are posted for upcoming games right now. Switch to “All players”.' : 'No players match.'}</div>`}`;
@@ -152,8 +153,15 @@ const boardRow = (priced) => (r) => {
   <td class="c">${r.streak.length >= 2 ? `<span class="${r.streak.side}">${r.streak.side === 'over' ? 'O' : 'U'}${r.streak.length}</span>` : '<span class="faint">–</span>'}</td>
   <td class="c">${rankCell(r.dvp, r.dvpTeams)}</td>
   <td class="c" data-tip="${esc(r.why.list.filter((x) => x.dir).slice(0, 3).map((x) => `${x.dir > 0 ? '▲' : '▼'} ${x.label}: ${x.text}`).join('  •  ') || 'No factor points clearly either way.')}"><span class="over">▲${r.why.pro}</span> <span class="under">▼${r.why.con}</span></td>
+  ${priced ? `<td class="c">${playCell(r.bet)}</td>` : ''}
   <td class="n"><b class="${r.edge >= 0 ? 'over' : 'under'}">${signed(r.edge)}</b></td></tr>`;
 };
+const money = (v) => `$${Math.abs(v).toFixed(v >= 100 ? 0 : 2)}`;
+function playCell(b) {
+  if (!b) return '<span class="faint">–</span>';
+  if (!b.units) return `<span class="faint" data-tip="Estimated chance ${pct(b.prob, 1)} vs ${pct(b.breakEven, 1)} needed at ${odds(b.price)}. Best side: ${b.side} at ${odds(b.price)}, expected value ${signed(b.ev)} per dollar. Pass because ${esc(b.stop || 'the edge is too small')}.">Pass</span>`;
+  return `<span class="tag o" data-tip="${b.side.toUpperCase()} at ${odds(b.price)} (${esc(b.book)}). Estimated chance ${pct(b.prob, 1)} vs ${pct(b.breakEven, 1)} needed. Risk ${money(b.units * S.unit)} to win ${money(b.units * S.unit * b.winPerUnit)}. Expected value ${signed(b.ev)} per dollar.">${b.units}u ${b.side === 'over' ? 'O' : 'U'}</span>`;
+}
 
 // ---------- pick'em edge ----------
 /** Sportsbook-implied fair probability of the over at any line the book prices. */
@@ -198,6 +206,21 @@ function viewPickem() {
   </tbody></table></div>` : `<div class="empty"><h3>No priced sportsbook lines right now</h3>${S.league === 'nfl' ? 'The free DraftKings feed publishes NFL lines without prices, so NFL legs cannot be priced here. Use the props board for hit rates, or add an Odds API key (see How it works).' : 'Priced lines appear when the sportsbook posts them for upcoming games.'}</div>`}`;
   $('#be').onchange = (e) => { S.breakEven = Number(e.target.value); store.set('breakEven', S.breakEven); viewPickem(); };
   app.querySelectorAll('input.theirs').forEach((el) => { el.onchange = () => { const v = el.value === '' ? null : Number(el.value); if (v === null || !Number.isFinite(v)) delete S.theirs[el.dataset.k]; else S.theirs[el.dataset.k] = { line: v, gid: el.dataset.gid }; store.set('theirs', S.theirs); viewPickem(); }; });
+}
+
+// ---------- arbitrage & middles ----------
+function viewArbs() {
+  const { arbs, middles, books } = D.arbRows(S.h, S.live);
+  const who = (x) => `<a href="${playerHref(x.player, x.market.key, x.over.line)}"><div class="who"><b>${esc(x.player.n)}</b><span>${logo(x.player.t)}${esc(x.player.t)}${x.game ? ` · ${esc(when(x.game.date))}` : ''}</span></div></a>`;
+  const leg = (l, side) => `${side} ${l.line} <span class="price">${odds(l.price)}</span> <span class="muted small">${esc(l.book)}</span>`;
+  app.innerHTML = `${stateBanner()}<h1>Arbitrage &amp; middles</h1>
+  <p class="sub"><b>Arbitrage</b>: the over at one book and the under at another on the same line, priced so that together they cost less than they pay — a profit either way. <b>Middle</b>: the over on a lower line and the under on a higher line at different books; you win both if he lands in between, and give up a small, known amount if he does not. Both need prices from two different books.</p>
+  ${books.length < 2 ? `<div class="banner">Only one priced book is loaded right now${books.length ? ` (${esc(books.join(', '))})` : ''}, so there is nothing to compare. One book never pays a profit on both of its own sides. To scan automatically, add an Odds API key (see How it works). Until then, type any two prices you see in your apps into the <a class="over" href="#/tools">arbitrage calculator</a>.</div>` : ''}
+  <h2>Arbitrage (${arbs.length})</h2>
+  ${arbs.length ? `<div class="table-wrap" style="max-height:none"><table><thead><tr><th class="sticky">Player</th><th>Prop</th><th>Over</th><th>Under</th><th class="n">Stake split per $100</th><th class="n">Guaranteed</th></tr></thead><tbody>${arbs.map((x) => `<tr><td class="sticky">${who(x)}</td><td>${esc(x.market.label)}</td><td>${leg(x.over, 'Over')}</td><td>${leg(x.under, 'Under')}</td><td class="n">${money(x.stakeOver)} / ${money(x.stakeUnder)}</td><td class="n"><b class="over">+${money(x.profit)} (${signed(x.roi)})</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None right now.</p>'}
+  <h2 style="margin-top:18px">Middles (${middles.length})</h2>
+  ${middles.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky">Player</th><th>Prop</th><th>Over</th><th>Under</th><th class="n" data-tip="What you give up per $100 staked when he does not land in the window">If it misses</th><th class="n">If it lands</th><th class="c" data-tip="How often his games this season landed inside the window">Landed</th><th class="n" data-tip="Expected profit per $100 using that frequency. Small samples overstate this.">Expected</th></tr></thead><tbody>${middles.map((x) => `<tr><td class="sticky">${who(x)}</td><td>${esc(x.market.label)}</td><td>${leg(x.over, 'Over')}</td><td>${leg(x.under, 'Under')}</td><td class="n"><b class="${x.profit >= 0 ? 'over' : 'under'}">${x.profit >= 0 ? '+' : '−'}${money(x.profit)}</b></td><td class="n over">+${money(x.middlePayout)}</td><td class="c">${x.hits}/${x.n}</td><td class="n"><b class="${x.ev >= 0 ? 'over' : 'under'}">${x.ev >= 0 ? '+' : '−'}${money(x.ev)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None right now.</p>'}
+  <p class="small muted" style="margin-top:14px">Before placing either: check both prices are still live, both books grade the stat the same way, and your limits allow both stakes. Books limit accounts that only bet arbitrage. Pick'em apps cannot be one side of an arbitrage because a single leg cannot be entered alone.</p>`;
 }
 
 // ---------- games ----------
@@ -267,7 +290,8 @@ function viewPlayer(group, id, marketKey, lineArg) {
   const shown = filt(all).slice(0, st.range === 'all' ? 999 : st.range);
   const sum = D.summarize(shown, line), season = D.summarize(all, line);
   const mkt = main && line === main.line ? D.marketProb(main) : null;
-  const why = D.buildRow(S.h, S.live, p, market.key, line, main && line === main.line ? main : null, game)?.why;
+  const rowNow = D.buildRow(S.h, S.live, p, market.key, line, lines.find((l) => l.line === line) || null, game);
+  const why = rowNow?.why;
   const e = D.estimate(season, mkt);
   const bucket = bucketOf(S.league, group, p.p, p.p === 'SP'), dvp = opp && bucket ? S.h.dvp[opp]?.b?.[bucket]?.[market.key] : null;
   const inj = S.live.injuryById.get(p.id);
@@ -297,6 +321,7 @@ function viewPlayer(group, id, marketKey, lineArg) {
     <div class="tile" data-tip="95% range for his true over rate given this sample size. Wide range = small sample."><label>Honest range</label><b>${sum.ci ? `${Math.round(sum.ci.low * 100)}–${Math.round(sum.ci.high * 100)}%` : '–'}</b><small>${sum.n} games</small></div>
     ${mkt ? `<div class="tile"><label>Market says</label><b>${pct(mkt.over)}</b><small>no-vig over · fair ${odds(probToAmerican(mkt.over))}</small></div>` : ''}
     <div class="tile" data-tip="Season over rate pulled toward ${mkt ? 'the market probability' : '50%'} by ${D.PRIOR} phantom games, so small samples cannot produce big edges."><label>Estimate</label><b class="${e.edge >= 0 ? 'over' : 'under'}">${pct(e.est)}</b><small>${signed(e.edge)} ${e.edge >= 0 ? 'over' : 'under'} lean</small></div>
+    ${rowNow?.bet ? `<div class="tile" data-tip="Quarter-Kelly on the conservative estimate. 1 unit = 1% of bankroll; your unit is set to $${S.unit} on the Calculators page."><label>Bet sizing</label><b class="${rowNow.bet.units ? 'over' : ''}">${rowNow.bet.units ? `${rowNow.bet.units}u ${rowNow.bet.side}` : 'Pass'}</b><small>${rowNow.bet.units ? `risk ${money(rowNow.bet.units * S.unit)} to win ${money(rowNow.bet.units * S.unit * rowNow.bet.winPerUnit)} · EV ${signed(rowNow.bet.ev)}` : esc(rowNow.bet.stop || 'edge too small')}</small></div>` : ''}
     ${dvp ? `<div class="tile"><label>${esc(opp)} allows</label><b>${dvp[0].toFixed(1)}</b><small>rank ${dvp[1]} of ${S.h.dvpTeams} to ${esc(bucket)}</small></div>` : ''}
   </div>
   ${why ? `<div class="panel pad why"><h2>Why ${why.verdict === 'none' ? 'there is no clear lean' : `the ${why.verdict} is the lean`} <span class="tag ${why.verdict === 'over' ? 'o' : why.verdict === 'under' ? 'u' : 'ref'}">${why.pro} for the over · ${why.con} for the under</span></h2>
@@ -343,6 +368,8 @@ function viewTools() {
   app.innerHTML = `<h1>Calculators</h1><p class="sub">The same math the board uses. American odds throughout.</p><div class="grid g2">
   <div class="panel pad tool"><h2>Remove the vig (two-way market)</h2><div class="row"><label>Over / side A<input id="va" value="-120"></label><label>Under / side B<input id="vb" value="+100"></label></div><div class="out" id="vout"></div></div>
   <div class="panel pad tool"><h2>Expected value &amp; Kelly stake</h2><div class="row"><label>Your price<input id="ep" value="+105"></label><label>True win chance %<input id="ew" value="52"></label><label>Bankroll $<input id="eb" value="1000"></label></div><div class="out" id="eout"></div></div>
+  <div class="panel pad tool"><h2>Arbitrage / middle (two books)</h2><div class="row"><label>Over price (book A)<input id="ao" value="+110"></label><label>Under price (book B)<input id="au" value="+105"></label><label>Total to stake $<input id="at" value="100"></label></div><div class="out" id="aout"></div></div>
+  <div class="panel pad tool"><h2>Your unit size</h2><div class="row"><label>1 unit in $ (about 1% of bankroll)<input id="us" value="${S.unit}"></label></div><div class="out">The board's "Play" column and each player's bet sizing use this to show risk and profit in dollars.</div></div>
   <div class="panel pad tool"><h2>Odds converter</h2><div class="row"><label>American<input id="ca" value="-110"></label></div><div class="out" id="cout"></div></div>
   <div class="panel pad tool"><h2>Parlay / pick'em entry</h2><div class="row"><label>Legs: true win % each, comma separated<input id="pl" value="58, 57, 60" style="width:230px"></label><label>Payout multiplier (x)<input id="pm" value="5"></label></div><div class="out" id="pout"></div></div></div>`;
   const A = (id) => Number(String($(id).value).replace('+', ''));
@@ -351,6 +378,9 @@ function viewTools() {
     $('#vout').innerHTML = d ? `Fair chance: <b>${pct(d.a, 1)}</b> / <b>${pct(d.b, 1)}</b> · fair odds ${odds(probToAmerican(d.a))} / ${odds(probToAmerican(d.b))} · book margin ${pct(d.hold, 1)}` : 'Enter two American prices, e.g. -120 and +100.';
     const p = Number($('#ew').value) / 100, ev = expectedValue(p, A('#ep')), k = kellyFraction(p, A('#ep'));
     $('#eout').innerHTML = Number.isNaN(ev) ? 'Enter a price and a win chance.' : `EV: <b class="${ev >= 0 ? 'over' : 'under'}">${signed(ev)}</b> per dollar · break-even ${pct(americanToImplied(A('#ep')), 1)} · full Kelly ${pct(k, 1)} of bankroll = $${(k * Number($('#eb').value)).toFixed(0)} <span class="muted">(most bettors stake a quarter of that: $${(k * Number($('#eb').value) / 4).toFixed(0)})</span>`;
+    const ar = arbStakes(A('#ao'), A('#au'), Number($('#at').value));
+    $('#aout').innerHTML = ar ? `Bet <b>${money(ar.stakeOver)}</b> on the over and <b>${money(ar.stakeUnder)}</b> on the under. ${ar.isArb ? `<b class="over">Arbitrage: +${money(ar.profit)} (${signed(ar.roi)}) whichever side wins.</b>` : `<b class="under">Not an arbitrage: −${money(ar.profit)} (${signed(ar.roi)}) when one side wins.</b>`} If the two bets are on different lines and he lands between them, both win: <b>+${money(ar.middlePayout)}</b>.` : 'Enter two American prices and a total stake.';
+    const u = Number($('#us').value); if (u > 0 && u !== S.unit) { S.unit = u; store.set('unit', u); }
     const dec = americanToDecimal(A('#ca'));
     $('#cout').innerHTML = Number.isNaN(dec) ? 'Enter American odds.' : `Decimal <b>${dec.toFixed(3)}</b> · implied chance <b>${pct(1 / dec, 1)}</b> · profit on $100: $${((dec - 1) * 100).toFixed(2)}`;
     const legs = $('#pl').value.split(',').map((s) => Number(s) / 100).filter((x) => x > 0 && x < 1), mult = Number($('#pm').value);
@@ -373,6 +403,7 @@ function viewAbout() {
   <li><b>Mkt</b> = the sportsbook's own probability once its margin is removed. This is the number to beat, and it is usually sharper than any hit rate.</li>
   <li><b>Edge</b> = season hit rate pulled toward the market probability, minus the market probability. It shrinks small samples on purpose.</li>
   <li><b>Reasons</b> = separate factors weighed for and against the over: season record, recent form, playing time, key teammates out (with his numbers without them), matchup, earlier meetings, home/road, blowout risk from the spread, game total, back-to-backs, weather, the sportsbook's price and line movement. The OVER / UNDER tag appears only when they agree strongly enough.</li>
+  <li><b>Play</b> = a stake in units (1 unit = 1% of bankroll) from quarter-Kelly on a deliberately cautious estimate at the posted price, capped at 1 unit. A stake only appears when the price pays enough, the reasons and the last 10 games agree with the side, the sample is big enough, and there is no role change or injury flag. Most rows say Pass, and hovering shows why. These stakes come from a model that has not been tracked against results yet. That is how disciplined bettors operate: few bets, sized small, only when the price pays more than the chance requires.</li>
   <li><b>Opp</b> = how much the opponent allows to that position. <b>MIN ▲▼</b> = his minutes have changed, so old games mislead.</li></ul>
   <h2>What it cannot do</h2><ul>
   <li>No tool makes betting profitable by itself. Books price injuries and role changes faster than a hit rate reflects them; a "90% over" with a heavily juiced price is usually the market knowing something.</li>

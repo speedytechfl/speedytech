@@ -143,3 +143,54 @@ export function shopMarket(quotes) {
     arbitrage: bestOver && bestUnder ? 1 / bestOver.decimal + 1 / bestUnder.decimal < 1 : false,
   };
 }
+
+/**
+ * Bet size in units (1 unit = 1% of bankroll) from fractional Kelly.
+ * Quarter Kelly by default, capped, rounded to quarter units; anything
+ * smaller than a quarter unit, or any bet without positive EV, is a pass.
+ */
+export function sizing(prob, american, { fraction = 0.25, cap = 2 } = {}) {
+  const ev = expectedValue(prob, american);
+  if (!Number.isFinite(ev)) return null;
+  const raw = kellyFraction(prob, american) * fraction * 100;
+  const units = ev > 0 ? Math.min(cap, Math.round(raw * 4) / 4) : 0;
+  return { ev, units, breakEven: americanToImplied(american), winPerUnit: americanToDecimal(american) - 1 };
+}
+
+/**
+ * Two-sided position: back the over at one price and the under at another.
+ * Stakes are split so both outcomes return the same amount.
+ * margin < 0 means a guaranteed profit (arbitrage) when both bets are on the same line.
+ */
+export function arbStakes(overAmerican, underAmerican, total = 100) {
+  const a = americanToDecimal(overAmerican), b = americanToDecimal(underAmerican);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !(total > 0)) return null;
+  const inv = 1 / a + 1 / b;
+  const stakeOver = total * (1 / a) / inv, stakeUnder = total * (1 / b) / inv;
+  const payout = total / inv; // returned whichever single side wins
+  return { isArb: inv < 1, margin: inv - 1, stakeOver, stakeUnder, payout, profit: payout - total, roi: payout / total - 1, middlePayout: stakeOver * a + stakeUnder * b - total };
+}
+
+/**
+ * Scan one player/market across books and lines.
+ * lines: [{ line, books: [{ b, o, u }] }]
+ * Arbitrage: over and under on the SAME line at different books that together cost < 100%.
+ * Middle: over a LOWER line and under a HIGHER line; both win if the result lands between.
+ */
+export function scanMarket(lines) {
+  const overs = [], unders = [];
+  for (const l of lines) for (const q of l.books) {
+    if (Number.isFinite(americanToDecimal(q.o))) overs.push({ line: l.line, book: q.b, price: Number(q.o) });
+    if (Number.isFinite(americanToDecimal(q.u))) unders.push({ line: l.line, book: q.b, price: Number(q.u) });
+  }
+  const arbs = [], middles = [];
+  for (const o of overs) for (const u of unders) {
+    if (o.book === u.book || u.line < o.line) continue;
+    const s = arbStakes(o.price, u.price, 100);
+    if (u.line === o.line) { if (s.isArb) arbs.push({ over: o, under: u, ...s }); }
+    else middles.push({ over: o, under: u, window: [o.line, u.line], ...s });
+  }
+  arbs.sort((x, y) => y.roi - x.roi);
+  middles.sort((x, y) => y.roi - x.roi || (y.window[1] - y.window[0]) - (x.window[1] - x.window[0]));
+  return { arbs, middles };
+}

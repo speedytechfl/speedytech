@@ -1,6 +1,6 @@
 // Data loading + every number the dashboard shows. No DOM in here.
 import { LEAGUES, marketValue, statIndexOf, bucketOf } from './markets.js';
-import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval } from './edge.js';
+import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizing, scanMarket } from './edge.js';
 
 const cache = { history: {}, live: {} };
 
@@ -126,6 +126,7 @@ export function buildRow(h, live, player, marketKey, line, lineRec, game) {
     teamGamesMissed: missedRecently(h, player),
   };
   row.why = factors(h, live, row, games);
+  row.bet = bestBet(row);
   if (row.why.verdict !== 'none') row.lean = row.why.verdict;
   return row;
 }
@@ -336,4 +337,67 @@ export function factors(h, live, row, games) {
   const score = f.reduce((s, x) => s + x.dir * x.weight, 0);
   const pro = f.filter((x) => x.dir > 0).length, con = f.filter((x) => x.dir < 0).length;
   return { list: f.sort((a, b) => Math.abs(b.dir) * b.weight - Math.abs(a.dir) * a.weight), score, pro, con, verdict: score >= 1.5 ? 'over' : score <= -1.5 ? 'under' : 'none' };
+}
+
+/**
+ * The bet a disciplined bettor would consider on this row, or a pass with the reason.
+ * History is trusted far less than the price here: the season record is
+ * shrunk toward the market with twice the usual weight, and a stake is only
+ * suggested when nothing suggests the history is stale.
+ */
+export const SIZING_PRIOR = 40;
+export function bestBet(row) {
+  const books = row.lineRec?.books || [];
+  const graded = row.season.hits + row.season.misses;
+  const pOver = (row.season.hits + SIZING_PRIOR * row.base) / (graded + SIZING_PRIOR);
+  let best = null;
+  for (const q of books) {
+    for (const [side, price, prob] of [['over', q.o, pOver], ['under', q.u, 1 - pOver]]) {
+      const s = sizing(prob, price, { cap: 1 }); // untested model: never more than one unit
+      if (s && (!best || s.ev > best.ev)) best = { ...s, side, price, book: q.b, prob };
+    }
+  }
+  if (!best) return null;
+  const l10 = row.l10.rate;
+  const why = row.why;
+  const stop =
+    best.ev <= 0 ? 'the price does not pay enough for the estimated chance'
+    : graded < 12 ? 'too few games this season to trust the record'
+    : why.list.some((x) => x.key === 'role') ? 'his playing time has changed, so the season record is stale'
+    : why.list.some((x) => x.key === 'self') ? 'he is on the injury report'
+    : why.verdict !== best.side ? 'the reasons do not line up behind this side'
+    : l10 === null || (best.side === 'over' ? l10 < 0.5 : l10 > 0.5) ? 'his last 10 games point the other way'
+    : null;
+  if (stop) return { ...best, units: 0, stop };
+  return { ...best, units: Math.max(0.25, best.units), stop: null };
+}
+
+/** Cross-book arbitrage and middles over every posted line (needs two or more books). */
+export function arbRows(h, live) {
+  const now = Date.now(), groups = new Map(), books = new Set();
+  for (const l of live.lines?.lines || []) {
+    if (l.live || Date.parse(l.start) <= now) continue;
+    l.books.forEach((b) => books.add(b.b));
+    const k = `${l.g}|${l.pid}|${l.m}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(l);
+  }
+  const arbs = [], middles = [];
+  for (const [k, lines] of groups) {
+    const [g, pid, m] = k.split('|');
+    const player = h.players[g]?.get(pid), market = h.marketByKey[m];
+    if (!player || !market) continue;
+    const found = scanMarket(lines);
+    const games = relevantGames(h, player, m);
+    for (const a of found.arbs) arbs.push({ player, market, game: live.gameById.get(lines[0].gid), ...a });
+    for (const x of found.middles) {
+      // How often has he actually landed in the window?
+      const hits = games.filter((y) => y.v > x.window[0] && y.v < x.window[1]).length;
+      const freq = games.length ? hits / games.length : 0;
+      const ev = freq * x.middlePayout + (1 - freq) * x.profit; // per 100 staked
+      if (x.profit > -12) middles.push({ player, market, game: live.gameById.get(lines[0].gid), ...x, hits, n: games.length, freq, ev });
+    }
+  }
+  arbs.sort((a, b) => b.roi - a.roi); middles.sort((a, b) => b.ev - a.ev);
+  return { arbs, middles: middles.slice(0, 200), books: [...books] };
 }

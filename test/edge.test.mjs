@@ -94,3 +94,34 @@ test('shopMarket finds best price and consensus edge', () => {
   const none = E.shopMarket([{ book: 'A', over: -110, under: null }]);
   assert.equal(none.books, 0); assert.equal(none.evOver, null); assert.equal(none.bestOver.price, -110);
 });
+
+test('sizing: quarter Kelly in units, pass when no edge', () => {
+  const s = E.sizing(0.6, 100); // full Kelly 20% -> quarter 5% -> capped at 2u
+  assert.equal(s.units, 2); close(s.ev, 0.2); close(s.breakEven, 0.5);
+  assert.equal(E.sizing(0.55, -110).units, 1.5); // kelly 5.5% -> 1.375u -> 1.5u
+  assert.equal(E.sizing(0.52, -110).units, 0);
+  assert.equal(E.sizing(0.5, -110).ev < 0, true);
+  assert.equal(E.sizing(0.5, null), null);
+});
+
+test('arbStakes equalises payout', () => {
+  const s = E.arbStakes(110, 105, 100);
+  assert.equal(s.isArb, true);
+  close(s.stakeOver * 2.1, s.stakeUnder * 2.05); close(s.stakeOver + s.stakeUnder, 100);
+  close(s.profit, 100 / (1 / 2.1 + 1 / 2.05) - 100);
+  const n = E.arbStakes(-110, -110, 100);
+  assert.equal(n.isArb, false); close(n.profit, 100 / (2 * 110 / 210) - 100); close(n.middlePayout, 2 * 50 * (210 / 110) - 100);
+  assert.equal(E.arbStakes(null, -110), null);
+});
+
+test('scanMarket finds cross-book arbs and middles only', () => {
+  const r = E.scanMarket([
+    { line: 22.5, books: [{ b: 'A', o: 110, u: -130 }, { b: 'B', o: -125, u: 105 }] },
+    { line: 24.5, books: [{ b: 'C', o: 120, u: -110 }] },
+  ]);
+  assert.equal(r.arbs.length, 1);
+  assert.equal(r.arbs[0].over.book, 'A'); assert.equal(r.arbs[0].under.book, 'B');
+  assert.deepEqual(r.middles.map((m) => `${m.over.book}>${m.under.book}`).sort(), ['A>C', 'B>C']);
+  assert.deepEqual(r.middles[0].window, [22.5, 24.5]);
+  assert.equal(E.scanMarket([{ line: 5.5, books: [{ b: 'A', o: 150, u: 150 }] }]).arbs.length, 0); // same book never counts
+});
