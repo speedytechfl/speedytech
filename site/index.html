@@ -4,30 +4,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Speedy Sports Props</title>
-<meta name="claude:search" content="Speedy Sports Props is a sports prop research dashboard for NFL, NBA and MLB. Browse player prop lines with hit rates over recent games, compare sportsbook odds with pick-em lines, view game odds, defense versus position rankings and injuries, and use betting calculators. Dark table-based layout similar to prop research tools.">
-<meta name="description" content="Free, self-hosted prop research for NFL, NBA and MLB built on public data.">
+<meta name="claude:search" content="Speedy Sports Props is a player prop research tool for NFL, NBA and MLB. It shows how often a player has gone over a line in recent games, what could change that today (injuries, matchup, game context), how pick'em app lines compare with sportsbook lines, and a track record of past calls, so prop bettors can make better-informed decisions.">
+<meta name="description" content="Player prop research for NFL, NBA and MLB: hit rates, injuries, matchups and pick'em line comparisons, built on public data.">
 <meta name="robots" content="noindex">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e10600'/%3E%3Cpath d='M7 22l6-7 4 4 8-10' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e10600'/%3E%3Cpath d='M6.5 21.5l6.5-7 4.5 4 8-9.5' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="views/track.css">
 </head>
 <body>
-<header class="top">
-  <div class="top-row">
-    <a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span class="bt"><span class="bn"><b>Speedy</b> Sports Props</span><small>Player prop research · NFL · NBA · MLB</small></span></a>
-    <nav class="leagues" id="leagueTabs" aria-label="League"></nav>
-    <div class="search">
-      <input id="search" type="search" placeholder="Search player…" autocomplete="off" aria-label="Search player">
-      <div id="searchResults" class="search-results" hidden></div>
+<div class="chrome">
+  <header class="top">
+    <div class="top-row">
+      <a class="brand" href="#/" aria-label="Speedy Sports Props home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#e10600"/><path d="M6.5 21.5l6.5-7 4.5 4 8-9.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="bt"><span class="bn"><b>Speedy</b> Sports Props</span><small>Player Prop Research<span class="wide"> · NFL · NBA · MLB</span></small></span>
+      </a>
+      <nav class="leagues" id="leagueTabs" aria-label="League"></nav>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search Players" autocomplete="off" aria-label="Search players">
+        <div id="searchResults" class="search-results" hidden></div>
+      </div>
+      <div class="fresh" id="fresh" title="When the data was last rebuilt"></div>
+      <div class="seg mode" id="mode" role="group" aria-label="Detail level"></div>
     </div>
-    <div class="fresh" id="fresh" title="When the data was last rebuilt"></div>
-  </div>
-  <nav class="views" id="viewTabs" aria-label="View"></nav>
-</header>
-<main id="app"><div class="loading">Loading…</div></main>
+  </header>
+  <nav class="views" id="viewTabs" aria-label="Pages"></nav>
+</div>
+<main id="app"><div class="skeleton" aria-busy="true" aria-label="Loading"><i class="sk-title"></i><i class="sk-line"></i><i class="sk-bar"></i><i class="sk-block"></i></div></main>
 <footer class="foot">
-  <p>Built from public data: ESPN (schedules, box scores, odds, injuries, DraftKings lines) and the MLB Stats API. Not affiliated with any league, team or sportsbook.</p>
-  <p>Research tool, not betting advice. Past hit rates do not guarantee future results. 21+ where legal. If gambling stops being fun: 1-800-GAMBLER.</p>
+  <div class="foot-in">
+    <div class="foot-brand"><b>Speedy</b> Sports Props</div>
+    <p>A research tool, not betting advice. Past hit rates do not guarantee future results.</p>
+    <p>Built on public data from ESPN and the MLB Stats API. Not affiliated with any league, team, sportsbook or pick'em app.</p>
+    <p class="foot-rg">21+ where legal. If gambling stops being fun, call <a href="tel:18004262537">1-800-GAMBLER</a>.</p>
+  </div>
 </footer>
 <div id="tip" class="tip" hidden></div>
 <script type="module" src="app.js"></script>
