@@ -43,11 +43,11 @@ test('theme: that script runs before the first stylesheet', () => {
   assert.ok(html.indexOf("getItem('sspTheme')") > 0 && html.indexOf("getItem('sspTheme')") < html.indexOf('rel="stylesheet"'));
 });
 
-const blocks = () => { const css = file('app.css'); return { night: css.match(/:root, :root\[data-theme="day"\] \.top \{([\s\S]*?)\n\}/)[1], day: css.match(/\n:root\[data-theme="day"\] \{([\s\S]*?)\n\}/)[1], css }; };
+const blocks = () => { const css = file('app.css'); return { night: css.match(/^:root \{([\s\S]*?)\n\}/m)[1], day: css.match(/\n:root\[data-theme="day"\] \{([\s\S]*?)\n\}/)[1], css }; };
 const vars = (s) => Object.fromEntries([...s.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 test('theme: Day restates every Night colour except the ones that are the same on purpose', () => {
   const b = blocks(), n = vars(b.night), d = vars(b.day);
-  assert.deepEqual(Object.keys(n).filter((k) => !(k in d)).sort(), ['--accent', '--bg-top', '--gold', '--on-solid', '--on-solid-2']);
+  assert.deepEqual(Object.keys(n).filter((k) => !(k in d)).sort(), ['--accent', '--gold', '--on-solid', '--on-solid-2']);
   assert.match(b.night, /color-scheme: dark/); assert.match(b.day, /color-scheme: light/);
 });
 test('theme: no stylesheet or view names a colour outside the two theme blocks', () => {

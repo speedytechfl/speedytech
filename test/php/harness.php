@@ -104,7 +104,6 @@ final class Client
         $t0 = microtime(true);
         $raw = curl_exec($ch);
         $res = self::parse($ch, $raw === false ? '' : (string) $raw, microtime(true) - $t0);
-        curl_close($ch);
         $this->absorb($res);
         return $res;
     }
@@ -406,7 +405,6 @@ function parallel(array $handles): array
     foreach ($handles as $h) {
         $out[] = Client::parse($h, (string) curl_multi_getcontent($h), 0.0);
         curl_multi_remove_handle($mh, $h);
-        curl_close($h);
     }
     curl_multi_close($mh);
     return $out;

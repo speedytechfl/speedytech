@@ -16,7 +16,7 @@
 @font-face { font-family: "Barlow Condensed"; font-style: italic; font-weight: 800; font-display: swap; src: url("fonts/barlow-condensed-800-italic.woff2") format("woff2"); }
 @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("fonts/ibm-plex-sans-var.woff2") format("woff2"); }
 
-:root, :root[data-theme="day"] .top {
+:root {
   /* NIGHT, the default. Every colour on the site is one of these. Nothing below the two theme blocks
      names a colour directly, so Day only restates this list. The site header keeps this set in Day too:
      the black masthead is the brand in both themes. */
@@ -45,7 +45,7 @@
 :root[data-theme="day"] {
   /* DAY. Cool grey page, near-white sheets, ink for text and for the chosen segment. Colours are the same
      families as Night, darkened until they read as text on a sheet (4.5:1); chart bars stay brighter (3:1). */
-  --bg: #ebedf0; --bg-bar: #f8f9fa; --panel: #fcfcfd; --sheet: #fcfcfd; --field: #fff; --well: #f3f4f6; --ghost: #fcfcfd; --picked: #fff; --th: #eef0f4; --hover: #f1f4f7; --bar: #fcfcfd; --panel2: #edf0f3; --raise: #fff; --panel3: #dde2e8;
+  --bg: #ebedf0; --bg-top: #fcfcfd; --bg-bar: #f8f9fa; --panel: #fcfcfd; --sheet: #fcfcfd; --field: #fff; --well: #f3f4f6; --ghost: #fcfcfd; --picked: #fff; --th: #eef0f4; --hover: #f1f4f7; --bar: #fcfcfd; --panel2: #edf0f3; --raise: #fff; --panel3: #dde2e8;
   --hair: #e4e7ec; --line: #ced4dc; --line-2: #89919d; --line-3: #6c7480;
   --text: #12151a; --prose: #2a3038; --muted: #464d58; --faint: #555d69; --dim: #5f6773;
   --on-light: #fff; --on-light-2: #c5cbd4; --seg-on: #1a1e25;
@@ -60,7 +60,6 @@
   --app-pp: #8427d1; --app-pl: #766000; --app-ud: #b84108; --app-p6: #44700c; --app-other: #464d58;
   color-scheme: light;
 }
-:root[data-theme="day"] .top { --bg-top: #0e1115; }
 :root {
   /* type: two faces, seven sizes */
   --display: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
@@ -101,7 +100,7 @@ a.link:hover, a.over:hover { text-decoration-color: var(--text); }
 .leagues { display: flex; gap: var(--s5); align-self: stretch; align-items: stretch; margin: -18px 0 -18px var(--s3); padding-left: var(--s6); border-left: 1px solid var(--line); flex: none; }
 .leagues a { display: flex; align-items: center; padding: 0 2px; font: 700 20px/1 var(--display); letter-spacing: .1em; color: var(--faint); box-shadow: inset 0 -3px 0 transparent; transition: color .15s, box-shadow .15s; }
 .leagues a:hover { color: var(--text); }
-.leagues a.on { color: var(--on-solid); box-shadow: inset 0 -3px 0 var(--accent); }
+.leagues a.on { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); }
 .leagues a .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-3); margin-left: 7px; }
 .leagues a .dot.live { background: var(--over); }
 .search { position: relative; flex: 1 1 200px; max-width: 320px; margin-left: auto; }
@@ -742,3 +741,6 @@ body.tier-free .col-entry, body.tier-free .pcard button.add, body.tier-free .ent
 
 /* Injury rows in Night: a plain panel, not a heat step (the status is in the tag, not the row colour). */
 :root { --inj: var(--panel2); --inj-ink: var(--text); }
+
+/* Phone cards: centre each percentage in its box. */
+.lad .hr { justify-content: center; text-align: center; }

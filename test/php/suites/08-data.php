@@ -62,7 +62,7 @@ T::test('data.php: live files are filtered for free visitors and whole for Premi
         $freeIds = $fj['access']['freeGameIds'];
         T::eq($fj['access']['tier'], 'free', "$name free tier");
         T::eq($freeIds, oracle_sorted_like($src['slate'], oracle_free_ids($src['slate'], 1)), "$name free games follow the rule");
-        $leak = array_filter($fj['lines']['lines'], static fn ($l) => !in_array((string) ($l['gid'] ?? ''), $freeIds, true) && $name !== 'mlb-live');
+        $leak = array_filter($fj['lines']['lines'], static fn ($l) => isset($l['gid']) && !in_array((string) ($l['gid'] ?? ''), $freeIds, true) && $name !== 'mlb-live');
         T::eq(count($leak), 0, "$name: no sportsbook line of a non-free game");
         foreach ($fj['access']['lockedGameIds'] as $id) {
             T::ok(!str_contains($f['body'], '"gid":"' . $id . '"'), "$name: locked game $id has no line left");

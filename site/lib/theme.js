@@ -6,7 +6,7 @@ export const KEY = 'sspTheme';
 export const CHOICES = ['night', 'day', 'auto'];
 export const DEFAULT = 'night';
 /** The colour of the phone's status bar and the installed app's frame: the header's own black in each theme. */
-export const CHROME = { night: '#000000', day: '#0e1115' };
+export const CHROME = { night: '#000000', day: '#fcfcfd' };
 
 /** A stored value as a choice. Anything missing or unknown is Night, the look of the brand. */
 export const choice = (stored) => (CHOICES.includes(stored) ? stored : DEFAULT);

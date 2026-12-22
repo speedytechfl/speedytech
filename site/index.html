@@ -15,7 +15,7 @@
   try { p = localStorage.getItem('sspTheme'); } catch (e) { /* storage is off: Night */ }
   var day = p === 'day' || (p === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
   d.documentElement.setAttribute('data-theme', day ? 'day' : 'night');
-  if (day) d.querySelector('meta[name="theme-color"]').setAttribute('content', '#0e1115');
+  if (day) d.querySelector('meta[name="theme-color"]').setAttribute('content', '#fcfcfd');
 })(document);
 </script>
 <link rel="manifest" href="app.webmanifest">

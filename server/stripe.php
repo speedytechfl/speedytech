@@ -120,7 +120,6 @@ function ssp_stripe(string $method, string $path, array $params = [], ?string $k
         $res = curl_exec($ch);
         $http = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $errno = curl_errno($ch);
-        curl_close($ch);
         if ($res === false || $errno !== 0 || $http === 0) {
             $last = 'network error ' . $errno;
             continue; // one retry; the same Idempotency-Key makes it safe
