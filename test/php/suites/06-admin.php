@@ -11,7 +11,7 @@ const ADMIN_POSTS = [
     ['action' => 'user_delete', 'id' => 1],
     ['action' => 'user_admin', 'id' => 2, 'admin' => true],
     ['action' => 'settings', 'trialDays' => 365, 'priceCents' => 50, 'freeGamesPerLeague' => 20, 'supportEmail' => 'x@example.com'],
-    ['action' => 'stripe_connect', 'secretKey' => 'sk_test_validONEXabcdefgh'],
+    ['action' => 'stripe_connect', 'secretKey' => 'sk_' . 'test_validONEXabcdefgh'],
     ['action' => 'stripe_disconnect'],
     ['action' => 'nonsense'],
     [],
@@ -97,6 +97,89 @@ T::test('first admin: 5 claim attempts per address per hour; two parallel claims
     Env::resetRates();
 });
 
+T::test('site address: stored when the first admin claims the site, never replaced by a later request', function () {
+    Env::resetRates();
+    $claim = static function (array $headers = []): Client {
+        Env::db()->exec('UPDATE users SET is_admin = 0');
+        $code = 'claim-' . bin2hex(random_bytes(12));
+        [$exit, $out] = set_claim($code . "\n");
+        if ($exit !== 0) {
+            throw new RuntimeException("set-claim failed: $out");
+        }
+        [$c] = Env::signup('origin');
+        T::passes($c->post('/api/claim.php', ['code' => $code], $headers), 'claim');
+        return $c;
+    };
+    $origin = static fn () => Env::val("SELECT value FROM settings WHERE key = 'site_origin'");
+
+    // Plain http on a public name is not an address links may use: nothing is stored.
+    Env::db()->exec("DELETE FROM settings WHERE key = 'site_origin'");
+    $c = $claim(['Host' => 'www.example.com']);
+    T::eq($origin(), null, 'a claim over plain http on a public host stores no address');
+    T::eq($c->get('/api/admin.php?action=overview')['json']['settings']['siteOrigin'], null, 'siteOrigin is null in the overview');
+
+    $c = $claim();
+    T::eq($origin(), Env::$base, 'the address of the claiming request is stored');
+    T::eq($c->get('/api/admin.php?action=overview')['json']['settings']['siteOrigin'], Env::$base, 'and shown as settings.siteOrigin');
+
+    // Once stored, another claim (or any request with another Host) does not change it.
+    $claim(['Host' => 'evil.example', 'X-Forwarded-Proto' => 'https']);
+    T::eq($origin(), Env::$base, 'a later claim sent with another Host leaves it alone');
+    Env::admin();
+});
+
+T::test('site address: reset links use the stored address, whatever Host the request carries', function () {
+    $admin = Env::admin();
+    [, $email] = Env::signup('originreset');
+    $id = (int) Env::userRow($email)['id'];
+    Env::db()->prepare("INSERT INTO settings (key, value) VALUES ('site_origin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")->execute([Env::$base]);
+    foreach ([['Host' => 'evil.example'], ['Host' => 'evil.example', 'X-Forwarded-Proto' => 'https'], ['Host' => 'evil.example:8080', 'X-Forwarded-Host' => 'evil.example']] as $h) {
+        $r = $admin->post('/api/admin.php', ['action' => 'user_reset_link', 'id' => $id], $h);
+        T::passes($r, 'the request itself still works');
+        T::ok(str_starts_with($r['json']['url'], Env::$base . '/#/reset/') && !str_contains($r['body'], 'evil.example'), 'the link points at the stored address: ' . substr($r['json']['url'], 0, 60));
+    }
+
+    // The admin can change the address; it is validated.
+    $bad = ['http://www.example.com', 'ftp://www.example.com', 'https://www.example.com/path', 'https://www.example.com/?x=1', 'https://user@www.example.com', 'https://',
+        'https://exa mple.com', 'javascript:alert(1)', 'www.example.com', '//www.example.com', 'https://www.example.com#x', "https://www.example.com\nhttps://evil.example", '', null, 5, ['https://www.example.com'], 'http://127.0.0.1.evil.example', 'http://localhost.evil.example:80'];
+    foreach ($bad as $v) {
+        T::fails($admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => $v]), 400, 'bad_request', 'siteOrigin ' . T::show($v));
+    }
+    T::eq(Env::val("SELECT value FROM settings WHERE key = 'site_origin'"), Env::$base, 'refused values change nothing');
+    foreach (['https://WWW.Example.com/' => 'https://www.example.com', ' https://shop.example.com:8443 ' => 'https://shop.example.com:8443', 'http://localhost:8094' => 'http://localhost:8094'] as $in => $out) {
+        $r = $admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => $in]);
+        T::eq([$r['status'], $r['json']['settings']['siteOrigin'] ?? null], [200, $out], "siteOrigin $in is stored as $out");
+    }
+    T::passes($admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => 'https://www.example.com']), 'set a public address');
+    $r = $admin->post('/api/admin.php', ['action' => 'user_reset_link', 'id' => $id]);
+    T::ok(str_starts_with($r['json']['url'] ?? '', 'https://www.example.com/#/reset/'), 'reset links follow the setting');
+    T::passes($admin->post('/api/admin.php', ['action' => 'settings', 'trialDays' => 7]), 'saving other settings');
+    T::eq(Env::val("SELECT value FROM settings WHERE key = 'site_origin'"), 'https://www.example.com', 'leaves the address alone');
+    T::passes($admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => Env::$base]), 'back to the test address');
+    T::eq(Env::client()->get('/api/me.php')['json']['siteOrigin'] ?? 'absent', 'absent', 'visitors are not told the setting');
+});
+
+T::test('admin overview shows the visitor address PHP sees (settings.clientIp), to admins only', function () {
+    $admin = Env::admin();
+    T::eq($admin->get('/api/admin.php?action=overview')['json']['settings']['clientIp'] ?? null, '127.0.0.1', 'the address of this connection');
+    $forged = ['X-Forwarded-For' => '203.0.113.9', 'X-Real-IP' => '203.0.113.9', 'CF-Connecting-IP' => '203.0.113.9', 'Forwarded' => 'for=203.0.113.9', 'Client-IP' => '203.0.113.9', 'True-Client-IP' => '203.0.113.9'];
+    $r = $admin->get('/api/admin.php?action=overview', $forged);
+    T::eq($r['json']['settings']['clientIp'] ?? null, '127.0.0.1', 'headers a visitor can forge do not change it (only nginx can, by setting REMOTE_ADDR)');
+    T::ok(!str_contains($r['body'], '203.0.113.9'), 'the forged address appears nowhere');
+    $admin->from = '127.0.0.7';
+    T::eq($admin->get('/api/admin.php?action=overview')['json']['settings']['clientIp'] ?? null, '127.0.0.7', 'another connection, another address');
+    $admin->from = null;
+    [$user] = Env::signup('noip');
+    foreach ([$user, Env::client()] as $c) {
+        $r = $c->get('/api/admin.php?action=overview');
+        T::ok(in_array($r['status'], [401, 403], true) && !str_contains($r['body'], 'clientIp') && !str_contains($r['body'], '127.0.0.1'), "not for non-admins ({$r['status']})");
+    }
+    $me = $user->get('/api/me.php');
+    T::ok(!str_contains($me['body'], 'clientIp') && !str_contains($me['body'], '127.0.0.1'), 'me.php does not carry it');
+    $r = $admin->post('/api/admin.php', ['action' => 'settings', 'trialDays' => 7]);
+    T::ok(!array_key_exists('clientIp', $r['json']['settings']), 'it is part of the overview only');
+});
+
 T::test('admin API: 401 signed out, 403 for a normal account, on every action', function () {
     Env::resetRates();
     $admin = Env::admin();
@@ -128,7 +211,7 @@ T::test('admin: overview, settings and their validation', function () {
     T::eq(array_keys($r['json']), ['ok', 'stats', 'settings'], 'overview keys');
     T::eq(array_keys($r['json']['stats']), ['users', 'trialsActive', 'compActive', 'subsActive', 'mrrCents', 'signups7d'], 'stats keys');
     T::eq($r['json']['stats']['users'], (int) Env::val('SELECT COUNT(*) FROM users'), 'user count');
-    T::eq(array_keys($r['json']['settings']), ['trialDays', 'priceCents', 'freeGamesPerLeague', 'supportEmail', 'stripe'], 'settings keys');
+    T::eq(array_keys($r['json']['settings']), ['trialDays', 'priceCents', 'freeGamesPerLeague', 'supportEmail', 'siteOrigin', 'stripe', 'clientIp'], 'settings keys');
     T::eq(array_slice($r['json']['settings']['stripe'], 0, 5), ['connected' => false, 'mode' => null, 'keyLast4' => null, 'priceId' => null, 'webhookOk' => false], 'stripe not connected');
     T::eq($r['headers']['cache-control'][0] ?? '', 'no-store', 'no-store');
 

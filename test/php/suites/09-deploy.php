@@ -183,6 +183,31 @@ T::test('fetch-data.sh: SSP_DATA_DIR=site/data keeps the plain static site worki
     T::ok($code === 0 && is_file("$repo3/private/data/meta.json") && is_link("$repo3/site/data"), "a site/data symlink to the target is left alone: $out");
 });
 
+T::test('fetch-data.sh: refuses a target folder that holds anything but data files (a mistyped SSP_DATA_DIR wipes nothing)', function () {
+    $sha = str_repeat('d', 40);
+    // The site folder itself.
+    [$root, $repo] = fd_sandbox('wipe');
+    file_put_contents("$repo/site/index.html", '<html>');
+    [$code, $out, $calls] = fd_run($root, $repo, ['FD_SHA' => $sha, 'FD_TGZ' => fd_tarball($root, 'w', fd_set('w')), 'SSP_DATA_DIR' => 'site']);
+    T::ok($code !== 0 && str_contains($out, 'refusing'), "SSP_DATA_DIR=site is refused: $out");
+    T::ok(is_file("$repo/site/index.html"), 'the site is still there');
+    T::ok(!str_contains($calls, 'curl'), 'nothing was downloaded');
+    // Some other folder with files in it (an absolute path, a sub-folder, a stray file next to the data).
+    mkdir("$root/precious/sub", 0755, true);
+    file_put_contents("$root/precious/thesis.txt", 'keep');
+    file_put_contents("$root/precious/meta.json", '{"leagues":[]}');
+    [$code, $out] = fd_run($root, $repo, ['FD_SHA' => $sha, 'FD_TGZ' => fd_tarball($root, 'w2', fd_set('w2')), 'SSP_DATA_DIR' => "$root/precious"]);
+    T::ok($code !== 0 && str_contains($out, 'refusing'), "a folder with other files is refused: $out");
+    T::ok(is_file("$root/precious/thesis.txt") && is_dir("$root/precious/sub") && file_get_contents("$root/precious/meta.json") === '{"leagues":[]}', 'its files are untouched');
+    T::ok(!file_exists("$root/precious.next") && !file_exists("$root/precious.prev"), 'no work folders were made beside it');
+    // An empty folder, and one holding only data files, are fine.
+    mkdir("$root/empty");
+    [$code, $out] = fd_run($root, $repo, ['FD_SHA' => $sha, 'FD_TGZ' => fd_tarball($root, 'w3', fd_set('w3')), 'SSP_DATA_DIR' => "$root/empty", 'SSP_KEEP_SITE_DATA' => '1']);
+    T::ok($code === 0 && is_file("$root/empty/meta.json"), "an empty folder is filled: $out");
+    [$code, $out] = fd_run($root, $repo, ['FD_SHA' => str_repeat('e', 40), 'FD_TGZ' => fd_tarball($root, 'w4', fd_set('w4')), 'SSP_DATA_DIR' => "$root/empty", 'SSP_KEEP_SITE_DATA' => '1']);
+    T::ok($code === 0 && json_decode((string) file_get_contents("$root/empty/meta.json"), true)['v'] === 'w4', "a folder of data files is replaced as before: $out");
+});
+
 T::test('the working tree\'s own data was not touched by these tests', function () {
     foreach (['site/data.next', 'site/data.prev', 'private/data.next'] as $p) {
         T::ok(!file_exists(Env::$root . "/$p"), "$p does not exist");
@@ -196,7 +221,7 @@ T::test('the server log holds no PHP warning, notice or uncaught error from the 
     $lines = array_values(array_filter(explode("\n", $text), static fn ($l) => trim($l) !== ''));
     // The only entries allowed are the ones the tests provoked on purpose: Stripe made to fail,
     // a checkout for an account that does not exist, and the deliberately broken data file.
-    $unexpected = array_values(array_filter($lines, static fn ($l) => preg_match('/^\[[^\]]+\] \[ssp\] (stripe[ a-z]*: |RuntimeException: data file mlb-live is not a JSON object )/', $l) !== 1
+    $unexpected = array_values(array_filter($lines, static fn ($l) => preg_match('/^\[[^\]]+\] \[ssp\] (stripe[ a-z]*: |RuntimeException: data file (?:mlb-live|track) is not a JSON object )/', $l) !== 1
         || preg_match('/php\[\d+\]|fatal|TypeError|ValueError|PDOException|Undefined|SQLSTATE/i', $l) === 1));
     T::eq(array_slice($unexpected, 0, 5), [], 'unexpected log lines');
     T::ok(count($lines) >= 3, 'the provoked failures were logged (' . count($lines) . ' lines)');

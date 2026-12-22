@@ -27,6 +27,13 @@ PRIVATE="${SSP_PRIVATE_DIR:-private}"
 DATA="${SSP_DATA_DIR:-$PRIVATE/data}"
 DATA="${DATA%/}"
 if [ -z "$DATA" ] || [ "$DATA" = "." ] || [ "$DATA" = ".." ]; then echo "SSP_DATA_DIR is not usable"; exit 1; fi
+# Every update replaces the whole target folder. A folder that holds anything but data files is
+# not ours to replace: a mistyped SSP_DATA_DIR (the site itself, a home folder) must wipe nothing.
+if [ -e "$DATA" ] || [ -L "$DATA" ]; then
+  if [ ! -d "$DATA" ]; then echo "$DATA is not a folder; refusing to replace it"; exit 1; fi
+  other="$(find "$DATA/" -mindepth 1 -maxdepth 1 \( ! -type f -o \( ! -name '*.json' ! -name '.live-sha' \) \) -print 2>/dev/null | head -n 1 || true)"
+  if [ -n "$other" ]; then echo "$DATA holds files that are not data files ($(basename "$other")); refusing to replace it"; exit 1; fi
+fi
 
 # True when the target is the public folder itself (also through a symlink or a longer spelling).
 same_dir() { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }

@@ -208,7 +208,7 @@ function ssp_stripe_connect(mixed $rawKey): ?string
         throw new SspApiError('stripe_key_invalid', 'That does not look like a Stripe secret key. It starts with sk_live_ or sk_test_.', 400);
     }
     $mode = $m[2];
-    $origin = ssp_public_origin();
+    $origin = ssp_site_origin(true);
     $hookUrl = $origin . '/api/webhook.php';
     $warnings = [];
     try {
@@ -294,7 +294,7 @@ function ssp_stripe_connect(mixed $rawKey): ?string
         throw ssp_stripe_api_error($e, true);
     }
 
-    $cleared = ssp_tx(static function () use ($key, $mode, $accountId, $productId, $priceId, $cents, $hook, $hookSecret, $hookUrl, $portalId): int {
+    $cleared = ssp_tx(static function () use ($key, $mode, $accountId, $productId, $priceId, $cents, $hook, $hookSecret, $hookUrl, $portalId, $origin): int {
         $s = ssp_settings(true);
         $oldMode = $s['stripe_mode'] ?? null;
         $oldAccount = $s['stripe_account_id'] ?? null;
@@ -307,6 +307,11 @@ function ssp_stripe_connect(mixed $rawKey): ?string
             ssp_q('UPDATE users SET stripe_customer_id = NULL, stripe_subscription_id = NULL, stripe_checkout_id = NULL, sub_status = NULL,
                    sub_period_end = NULL, sub_cancel_at_period_end = 0, sub_price_cents = NULL, sub_event_at = NULL, sub_synced_at = NULL');
             ssp_q('UPDATE promo_codes SET stripe_coupon_id = NULL');
+        } else {
+            // Events Stripe sent while nothing was connected never arrived here. Have every stored
+            // subscription read again from Stripe the next time its owner loads the page, instead
+            // of trusting the old state for up to six more hours.
+            ssp_q('UPDATE users SET sub_synced_at = NULL WHERE stripe_subscription_id IS NOT NULL');
         }
         foreach ([
             'stripe_secret_key' => $key,
@@ -322,6 +327,9 @@ function ssp_stripe_connect(mixed $rawKey): ?string
             'stripe_webhook_last_at' => null,
         ] as $k => $v) {
             ssp_set_setting($k, $v);
+        }
+        if (ssp_clean_origin(ssp_setting('site_origin')) === null) {
+            ssp_set_setting('site_origin', ssp_clean_origin($origin)); // first connect: this is the site's address
         }
         return $cleared;
     });
@@ -395,7 +403,7 @@ function ssp_api_checkout(): array
     if (!ssp_stripe_connected()) {
         throw new SspApiError('payments_off', 'Subscriptions are not open yet. Please check back soon.', 503);
     }
-    $origin = ssp_public_origin();
+    $origin = ssp_site_origin(true);
     $subscribed = static fn (array $u): bool => $u['sub_status'] !== null && in_array($u['sub_status'], ['active', 'trialing', 'past_due', 'unpaid', 'paused'], true);
     $already = new SspApiError('already_subscribed', 'You already have a subscription. Use Manage billing to change it.', 409);
     if ($subscribed($user)) {
@@ -470,7 +478,18 @@ function ssp_api_checkout(): array
         ssp_log('stripe: checkout session without url');
         throw new SspApiError('stripe_error', 'Our payment processor could not be reached. Please try again in a minute.', 502);
     }
-    ssp_q('UPDATE users SET stripe_checkout_id = ? WHERE id = ?', [$session['id'], $user['id']]);
+    // Remembered only when no other request of this account got there first (or the earlier
+    // checkout was paid meanwhile). Otherwise several sessions would stay open and payable, with
+    // only the last one known here: two subscriptions, or one for an account deleted since.
+    $st = ssp_q('UPDATE users SET stripe_checkout_id = ? WHERE id = ? AND stripe_checkout_id IS ?', [$session['id'], $user['id'], $user['stripe_checkout_id']]);
+    if ($st->rowCount() !== 1) {
+        try {
+            ssp_stripe('POST', '/v1/checkout/sessions/' . rawurlencode($session['id']) . '/expire', [], null, 10);
+        } catch (SspStripeError $e) {
+            ssp_log('stripe: surplus checkout session not expired: ' . $e->getMessage());
+        }
+        throw new SspApiError('rate_limited', 'A checkout is already being opened for this account. Please try again in a moment.', 429, 2);
+    }
     return ['ok' => true, 'url' => $url];
 }
 
@@ -485,7 +504,7 @@ function ssp_api_portal(): array
     if ($user['stripe_customer_id'] === null) {
         throw $none;
     }
-    $origin = ssp_public_origin();
+    $origin = ssp_site_origin(true);
     ssp_rate_guard(['checkout_user' => (string) $user['id']], 'Too many attempts.');
     $params = ['customer' => (string) $user['stripe_customer_id'], 'return_url' => $origin . '/#/account'];
     $config = ssp_setting('stripe_portal_config_id');

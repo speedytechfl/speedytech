@@ -20,6 +20,9 @@ function ssp_admin_settings(): array
         'priceCents' => ssp_price_cents(),
         'freeGamesPerLeague' => ssp_free_games(),
         'supportEmail' => $support !== null && $support !== '' ? $support : null,
+        // The address every generated link uses (Stripe return URLs, reset links). Null until an
+        // admin claims the site or connects Stripe; after that only this setting changes it.
+        'siteOrigin' => ssp_clean_origin(ssp_setting('site_origin')),
         'stripe' => ssp_stripe_public(),
     ];
 }
@@ -39,7 +42,9 @@ function ssp_admin_overview(): array
             'mrrCents' => (int) ssp_val("SELECT COALESCE(SUM(COALESCE(sub_price_cents, ?)), 0) FROM users WHERE sub_status = 'active'", [$price]),
             'signups7d' => (int) ssp_val('SELECT COUNT(*) FROM users WHERE created_at > ?', [$now - 7 * 86400]),
         ],
-        'settings' => ssp_admin_settings(),
+        // clientIp: the visitor address PHP sees for this very request (REMOTE_ADDR), which is what
+        // the rate limits count. Behind a proxy it must be the visitor's, not the proxy's.
+        'settings' => ssp_admin_settings() + ['clientIp' => ssp_client_ip()],
     ];
 }
 
@@ -118,6 +123,13 @@ function ssp_admin_save_settings(array $b): array
             $set['support_email'] = $email;
         }
     }
+    if (array_key_exists('siteOrigin', $b)) {
+        $origin = ssp_clean_origin($b['siteOrigin']);
+        if ($origin === null) {
+            throw new SspApiError('bad_request', 'The site address must look like https://www.example.com (no path). Plain http is only accepted for localhost.', 400);
+        }
+        $set['site_origin'] = $origin;
+    }
     $cents = null;
     if (array_key_exists('priceCents', $b)) {
         $cents = ssp_int($b['priceCents']);
@@ -180,7 +192,7 @@ function ssp_admin_action(array $admin, array $b): array
 
         case 'user_reset_link':
             $u = ssp_admin_target($b);
-            $origin = ssp_origin();
+            $origin = ssp_site_origin();
             $token = bin2hex(random_bytes(32));
             ssp_tx(static function () use ($u, $token): void {
                 $now = ssp_now();

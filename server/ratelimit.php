@@ -12,7 +12,8 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && @realpath((strin
 
 /** The limits, in one place: [max hits, window in seconds]. */
 const SSP_LIMITS = [
-    'login_email' => [10, 900],      // failed sign-ins per email
+    'login_pair' => [10, 900],       // failed sign-ins per email from one address
+    'login_email' => [100, 900],     // failed sign-ins per email from all addresses together
     'login_ip' => [30, 900],         // failed sign-ins per address
     'register_ip' => [5, 3600],      // account creations per address
     'trial_ip' => [3, 30 * 86400],   // free trials started per address

@@ -22,6 +22,12 @@ function ssp_normalize_email(mixed $raw): ?string
     if ($email === '' || strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
         return null;
     }
+    // Plain addresses only. The quoted form ("..."@host) and address literals (@[1.2.3.4]) are
+    // valid on paper and never needed here, and they are the forms that can carry < > " and
+    // brackets into the admin page, the legal pages and Stripe.
+    if (!preg_match('/^[a-z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[a-z0-9.-]+$/', $email)) {
+        return null;
+    }
     return $email;
 }
 
@@ -86,7 +92,26 @@ function ssp_admin_count(): int
     return (int) ssp_val('SELECT COUNT(*) FROM users WHERE is_admin = 1');
 }
 
+/**
+ * The mark of an email address: HMAC-SHA256 of ssp_mark_address() under a secret that never
+ * leaves the database. It lets the tables trial_marks and promo_marks answer "has this person
+ * had a trial / used this code before?" after the account is gone, without keeping the address.
+ */
+function ssp_email_mark(string $email): string
+{
+    $secret = ssp_setting('mark_secret');
+    if ($secret === null || $secret === '') {
+        // Made once. If two requests get here together, the first insert wins and both read it.
+        ssp_q("INSERT INTO settings (key, value) VALUES ('mark_secret', ?) ON CONFLICT(key) DO NOTHING", [bin2hex(random_bytes(32))]);
+        $secret = (string) ssp_settings(true)['mark_secret'];
+    }
+    return hash_hmac('sha256', ssp_mark_address($email), $secret);
+}
+
 // ---------- sessions ----------
+
+/** Sessions kept per account. Signing in once more than this drops the one used longest ago. */
+const SSP_MAX_SESSIONS = 20;
 
 /** Per-request memory of who is signed in. */
 function &ssp_session_state(): array
@@ -181,6 +206,12 @@ function ssp_session_start(int $userId): void
     $hash = hash('sha256', $token);
     $now = ssp_now();
     ssp_q('INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?)', [$hash, $userId, $now, $now, $now + SSP_SESSION_SECONDS]);
+    // Signing in again and again must not grow the table without end: only the newest stay.
+    ssp_q(
+        'DELETE FROM sessions WHERE user_id = ? AND token_hash <> ? AND token_hash NOT IN (
+            SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash <> ? ORDER BY last_seen_at DESC, created_at DESC LIMIT ?)',
+        [$userId, $hash, $userId, $hash, SSP_MAX_SESSIONS - 1]
+    );
     ssp_q('UPDATE users SET last_seen_at = ? WHERE id = ?', [$now, $userId]);
     ssp_set_cookie($token);
     $state = &ssp_session_state();
@@ -215,14 +246,21 @@ function ssp_api_register(): array
     ssp_rate_guard(['register_ip' => $ip], 'Too many accounts were created from this connection.');
     $hash = ssp_hash_password($pw); // slow on purpose; done before the write lock is taken
     $trialDays = ssp_trial_days();
+    $mark = ssp_email_mark($email);
 
-    [$id, $trial] = ssp_tx(static function () use ($email, $hash, $ip, $trialDays): array {
+    [$id, $trial] = ssp_tx(static function () use ($email, $hash, $ip, $trialDays, $mark): array {
         if (ssp_val('SELECT 1 FROM users WHERE email = ?', [$email]) !== null) {
             throw new SspApiError('email_taken', 'An account with that email already exists. Sign in instead.', 409);
         }
         $now = ssp_now();
-        // One trial per account, and at most three trial starts per address in 30 days.
-        $trial = $trialDays > 0 && ssp_rate_hit(['trial_ip' => $ip]) !== null;
+        // One trial per person: an address that had one before (also as a deleted account, with
+        // a +tag, or as another spelling of the same Gmail box) gets the account without a trial.
+        // And at most three trial starts per connection in 30 days.
+        $hadTrial = ssp_val('SELECT 1 FROM trial_marks WHERE mark = ?', [$mark]) !== null;
+        $trial = $trialDays > 0 && !$hadTrial && ssp_rate_hit(['trial_ip' => $ip]) !== null;
+        if ($trial) {
+            ssp_q('INSERT OR IGNORE INTO trial_marks (mark) VALUES (?)', [$mark]);
+        }
         ssp_q(
             'INSERT INTO users (email, pass_hash, created_at, last_seen_at, trial_started_at, trial_until) VALUES (?, ?, ?, ?, ?, ?)',
             [$email, $hash, $now, $now, $trial ? $now : null, $trial ? $now + $trialDays * 86400 : null]
@@ -239,7 +277,12 @@ function ssp_api_login(): array
     $b = ssp_post_json();
     $rawEmail = is_string($b['email'] ?? null) ? strtolower(trim(substr($b['email'], 0, 400))) : '';
     $email = ssp_normalize_email($rawEmail);
-    $hits = ['login_email' => substr(hash('sha256', $rawEmail), 0, 32), 'login_ip' => ssp_ip_key()];
+    // Wrong passwords are counted three ways: per email from one connection (10), per connection
+    // (30), and per email from everywhere (100). The first stops a guesser without locking the
+    // owner out, who signs in from another connection; the last caps a guesser with many.
+    $who = substr(hash('sha256', $rawEmail), 0, 32);
+    $ip = ssp_ip_key();
+    $hits = ['login_pair' => $who . '|' . $ip, 'login_ip' => $ip, 'login_email' => $who];
     // Each attempt is counted before the password is checked and taken back when it was right,
     // so parallel guesses cannot outrun the limit.
     $ids = ssp_rate_guard($hits, 'Too many sign-in attempts.');
@@ -249,7 +292,8 @@ function ssp_api_login(): array
         throw new SspApiError('bad_credentials', 'That email and password do not match.', 401);
     }
     ssp_rate_forget($ids);
-    ssp_q('DELETE FROM rate_events WHERE bucket = ? AND subject = ?', ['login_email', $hits['login_email']]);
+    // A right password clears this connection's own failures for the email, nothing wider.
+    ssp_q('DELETE FROM rate_events WHERE bucket = ? AND subject = ?', ['login_pair', $hits['login_pair']]);
     [$algo, $opt] = ssp_hash_spec();
     if (password_needs_rehash($user['pass_hash'], $algo, $opt)) {
         ssp_q('UPDATE users SET pass_hash = ? WHERE id = ?', [ssp_hash_password($pw), $user['id']]);
@@ -387,6 +431,7 @@ function ssp_api_claim(): array
         ssp_q("DELETE FROM settings WHERE key = 'claim_hash'");
     });
     ssp_settings(true);
+    ssp_site_origin_learn(); // the address the owner used is the site's address from now on
     ssp_rate_forget($ids);
     return ssp_me_body(ssp_reload_user());
 }

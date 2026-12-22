@@ -21,7 +21,7 @@ if (defined('SSP_ROOT')) {
 
 define('SSP_ROOT', dirname(__DIR__));
 define('SSP_WEB', PHP_SAPI !== 'cli');
-const SSP_SCHEMA_VERSION = 1;
+const SSP_SCHEMA_VERSION = 2;
 const SSP_COOKIE = 'ssp_s';
 const SSP_SESSION_SECONDS = 30 * 86400;
 const SSP_BODY_CAP = 65536;
@@ -182,6 +182,32 @@ function ssp_db(): PDO
     return $pdo = $db;
 }
 
+/**
+ * The form of an email address that decides "is this the same person again": the lower-cased
+ * address without a +tag in the name part; for Gmail also without dots, and googlemail.com
+ * counted as gmail.com (all of those reach the same mailbox). Only ever stored as a keyed hash.
+ */
+function ssp_mark_address(string $email): string
+{
+    $email = strtolower(trim($email));
+    $at = strrpos($email, '@');
+    if ($at === false) {
+        return $email;
+    }
+    $local = substr($email, 0, $at);
+    $domain = substr($email, $at + 1);
+    $plus = strpos($local, '+');
+    if ($plus !== false && $plus > 0) {
+        $local = substr($local, 0, $plus);
+    }
+    if ($domain === 'gmail.com' || $domain === 'googlemail.com') {
+        $domain = 'gmail.com';
+        $undotted = str_replace('.', '', $local);
+        $local = $undotted === '' ? $local : $undotted;
+    }
+    return $local . '@' . $domain;
+}
+
 /** Bring the schema up to SSP_SCHEMA_VERSION. Later versions add an `if ($v < n)` block. */
 function ssp_migrate(PDO $db, int $from): void
 {
@@ -269,6 +295,33 @@ function ssp_migrate(PDO $db, int $from): void
                 used_at INTEGER
             ) WITHOUT ROWID');
             $db->exec('CREATE INDEX reset_user ON reset_tokens (user_id)');
+        }
+        if ($v < 2) {
+            // Who already had a free trial, and who already used which promo code, kept apart from
+            // the accounts so the answer outlives a deleted account. Each row is only a keyed hash
+            // (HMAC-SHA256) of an email address; see ssp_email_mark() in auth.php.
+            $db->exec('CREATE TABLE trial_marks (mark TEXT PRIMARY KEY) WITHOUT ROWID');
+            $db->exec('CREATE TABLE promo_marks (
+                code_id INTEGER NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+                mark TEXT NOT NULL,
+                PRIMARY KEY (code_id, mark)
+            ) WITHOUT ROWID');
+            if ($v === 1) {
+                // Accounts made before this version: record what they have used so far.
+                $secret = $db->query("SELECT value FROM settings WHERE key = 'mark_secret'")->fetchColumn();
+                if (!is_string($secret) || $secret === '') {
+                    $secret = bin2hex(random_bytes(32));
+                    $db->prepare("INSERT INTO settings (key, value) VALUES ('mark_secret', ?)")->execute([$secret]);
+                }
+                $trial = $db->prepare('INSERT OR IGNORE INTO trial_marks (mark) VALUES (?)');
+                foreach ($db->query('SELECT email FROM users WHERE trial_started_at IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN) as $email) {
+                    $trial->execute([hash_hmac('sha256', ssp_mark_address((string) $email), $secret)]);
+                }
+                $promo = $db->prepare('INSERT OR IGNORE INTO promo_marks (code_id, mark) VALUES (?, ?)');
+                foreach ($db->query('SELECT r.code_id, u.email FROM redemptions r JOIN users u ON u.id = r.user_id')->fetchAll() as $r) {
+                    $promo->execute([(int) $r['code_id'], hash_hmac('sha256', ssp_mark_address((string) $r['email']), $secret)]);
+                }
+            }
         }
         $db->exec("INSERT INTO settings (key, value) VALUES ('schema_version', '" . SSP_SCHEMA_VERSION . "') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
         $db->exec('PRAGMA user_version = ' . SSP_SCHEMA_VERSION);
@@ -441,6 +494,60 @@ function ssp_is_https(): bool
 function ssp_origin(): string
 {
     return (ssp_is_https() ? 'https' : 'http') . '://' . ssp_host();
+}
+
+/**
+ * A site address as "https://host[:port]", lower-cased, or null when the value is not one.
+ * Plain http is accepted only for this machine (localhost, 127.0.0.1). No path, no query.
+ */
+function ssp_clean_origin(mixed $v): ?string
+{
+    if (!is_string($v) || strlen($v) > 300) {
+        return null;
+    }
+    if (!preg_match('#^(https?)://((?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:]+\])(?::\d{1,5})?)/?$#', strtolower(trim($v)), $m)) {
+        return null;
+    }
+    $name = preg_replace('/:\d+$/', '', $m[2]);
+    if ($m[1] !== 'https' && !in_array($name, ['localhost', '127.0.0.1'], true)) {
+        return null;
+    }
+    return $m[1] . '://' . $m[2];
+}
+
+/**
+ * The site's own address, for every link this code builds (Stripe return and webhook URLs,
+ * password reset links). It is the stored setting `site_origin`, never the Host header of the
+ * request at hand: a request sent with another Host still works, but cannot steer a link.
+ * Only while nothing is stored yet does the request's own address stand in ($payments: with
+ * the https rule Stripe needs).
+ */
+function ssp_site_origin(bool $payments = false): string
+{
+    $stored = ssp_clean_origin(ssp_setting('site_origin'));
+    if ($stored !== null) {
+        return $stored;
+    }
+    return $payments ? ssp_public_origin() : ssp_origin();
+}
+
+/**
+ * Store the site's address from this request, once: called when an admin claims the site or
+ * connects Stripe. A stored address is never replaced here (the admin settings can change it).
+ */
+function ssp_site_origin_learn(): void
+{
+    if (ssp_clean_origin(ssp_setting('site_origin')) !== null) {
+        return;
+    }
+    try {
+        $origin = ssp_clean_origin(ssp_origin());
+    } catch (SspApiError $e) {
+        return;
+    }
+    if ($origin !== null) {
+        ssp_set_setting('site_origin', $origin);
+    }
 }
 
 /** The origin for links handed to Stripe: https, or plain http only on this machine. */

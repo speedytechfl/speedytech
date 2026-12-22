@@ -22,8 +22,8 @@ T::test('me.php for a signed-out visitor has the contract shape', function () {
     T::ok(str_starts_with($r['headers']['content-type'][0] ?? '', 'application/json'), 'json content type');
     T::ok(!isset($r['headers']['set-cookie']) && !isset($r['headers']['x-powered-by']), 'no cookie, no PHP banner');
     T::eq(Env::val('PRAGMA journal_mode'), 'wal', 'database is in WAL mode');
-    T::eq((int) Env::val('PRAGMA user_version'), 1, 'schema version');
-    T::eq(Env::val("SELECT value FROM settings WHERE key = 'schema_version'"), '1', 'schema version recorded');
+    T::eq((int) Env::val('PRAGMA user_version'), 2, 'schema version');
+    T::eq(Env::val("SELECT value FROM settings WHERE key = 'schema_version'"), '2', 'schema version recorded');
     T::eq(substr(sprintf('%o', fileperms(Env::$priv . '/ssp.sqlite')), -3), '600', 'database file is private');
 });
 
@@ -74,6 +74,21 @@ T::test('register: invalid email and weak password', function () {
     }
     T::passes($c->post('/api/register.php', ['email' => Env::email('long'), 'password' => str_repeat('é', 200)]), '200 characters is allowed');
     T::passes(Env::client()->post('/api/register.php', ['email' => Env::email('min'), 'password' => '12345678']), '8 characters is allowed');
+});
+
+T::test('register: only plain addresses (no quoted part, no address literal: nothing that can carry markup)', function () {
+    Env::resetRates();
+    $c = Env::client();
+    foreach (['"<svg/onload=alert(1)>"@example.com', '"quoted"@example.com', 'user@[127.0.0.1]', '"a\\"b"@example.com'] as $bad) {
+        T::fails($c->post('/api/register.php', ['email' => $bad, 'password' => 'correct horse 1']), 400, 'invalid_email', 'email ' . T::show($bad));
+        T::fails(Env::admin()->post('/api/admin.php', ['action' => 'settings', 'supportEmail' => $bad]), 400, 'invalid_email', 'support email ' . T::show($bad));
+    }
+    T::eq((int) Env::val("SELECT COUNT(*) FROM users WHERE email LIKE '%\"%' OR email LIKE '%<%' OR email LIKE '%[%'"), 0, 'no such address is stored');
+    Env::resetRates();
+    foreach (["o'brien+tag@example.com", 'first.last_x-y@sub.example.co.uk'] as $good) {
+        Env::db()->exec("DELETE FROM rate_events WHERE bucket IN ('register_ip', 'trial_ip')");
+        T::passes(Env::client()->post('/api/register.php', ['email' => $good, 'password' => 'correct horse 1']), 'ordinary address ' . $good);
+    }
 });
 
 T::test('logout, login, wrong password and unknown email look the same', function () {
@@ -131,6 +146,24 @@ T::test('sessions slide for 30 days and then end', function () {
     Env::clock(58 * $day + 31 * $day);
     T::eq($c->get('/api/me.php')['json']['user'], null, 'signed out after 31 idle days');
     Env::clock(0);
+});
+
+T::test('sessions: an account keeps its 20 most recent; signing in over and over cannot fill the table', function () {
+    Env::resetRates();
+    [$first, $email] = Env::signup('many');
+    $id = (int) Env::userRow($email)['id'];
+    // The first browser has not been used for a while.
+    Env::db()->prepare('UPDATE sessions SET last_seen_at = last_seen_at - 3600 WHERE user_id = ?')->execute([$id]);
+    $last = null;
+    for ($i = 0; $i < 30; $i++) {
+        $last = Env::client();
+        T::passes($last->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), "sign-in $i");
+    }
+    T::eq((int) Env::val('SELECT COUNT(*) FROM sessions WHERE user_id = ?', [$id]), 20, 'no more than 20 sessions are kept');
+    T::ok($last->get('/api/me.php')['json']['user'] !== null, 'the newest session works');
+    T::eq($first->get('/api/me.php')['json']['user'], null, 'the session used longest ago was dropped');
+    [$other] = Env::signup('bystander');
+    T::ok($other->get('/api/me.php')['json']['user'] !== null, 'other accounts are not touched');
 });
 
 T::test('change password: needs the current one, signs out other sessions', function () {

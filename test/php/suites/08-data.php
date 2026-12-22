@@ -23,7 +23,7 @@ function data_src(string $name): string
 
 T::test('data.php: files that are the same for everyone', function () {
     [$anon, $free, $premium] = tiers();
-    foreach (['meta', 'track', 'nfl', 'nba', 'mlb'] as $name) {
+    foreach (['meta', 'nfl', 'nba', 'mlb'] as $name) { // track has its own suite: open picks are Premium
         $src = data_src($name);
         $etags = [];
         foreach (['signed out' => $anon, 'free' => $free, 'premium' => $premium] as $who => $c) {

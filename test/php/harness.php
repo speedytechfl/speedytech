@@ -90,6 +90,8 @@ final class T
 final class Client
 {
     public ?string $cookie = null;
+    /** Send from this local address (127.0.0.2 ...) so the server sees another visitor address. */
+    public ?string $from = null;
 
     public function __construct(public string $base)
     {
@@ -131,6 +133,9 @@ final class Client
             $h[] = 'Cookie: ssp_s=' . $this->cookie;
         }
         $h[] = 'Expect:';
+        if ($this->from !== null) {
+            curl_setopt($ch, CURLOPT_INTERFACE, $this->from);
+        }
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,

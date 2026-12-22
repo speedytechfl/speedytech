@@ -6,14 +6,17 @@ declare(strict_types=1);
  * The JSON files are never served from disk by the web server. This reads them from
  * <private>/data/ (falling back to site/data/ for local development) and decides what the
  * visitor may see:
- *   meta, track, nfl, nba, mlb   the same for everyone
+ *   meta, nfl, nba, mlb          the same for everyone
  *   <league>-live                Premium: the file plus "access". Free: prop lines only for the
  *                                free game(s); the slate, injuries, weather and game odds stay.
  *   linehist                     Premium: the file. Free: the same shape, emptied, "locked": true.
+ *   track                        Premium: the file plus "access". Free: every graded pick and all
+ *                                the totals, but no pick that is still open unless its game is a
+ *                                free game (an open pick is exactly what Premium sells).
  *
- * The free filter fails closed: a prop line stays only when it is positively tied to a free
- * game, and only keys this code knows are copied. A new key in the pipeline's output reaches
- * free visitors only after it is added to the lists below.
+ * The free filter fails closed: a prop line or an open pick stays only when it is positively
+ * tied to a free game, and only keys this code knows are copied. A new key in the pipeline's
+ * output reaches free visitors only after it is added to the lists below.
  */
 
 if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FILENAME']) === __FILE__) {
@@ -23,11 +26,22 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && @realpath((strin
 
 const SSP_DATA_NAMES = ['meta', 'track', 'linehist', 'nfl', 'nba', 'mlb', 'nfl-live', 'nba-live', 'mlb-live'];
 /** Bump when the free filter changes, so cached results from the old rules are not reused. */
-const SSP_FILTER_VERSION = 1;
+const SSP_FILTER_VERSION = 2;
 /** Top-level keys of <league>-live.json that free visitors get (lines is filtered, the rest copied). */
 const SSP_LIVE_KEYS = ['league', 'generatedAt', 'state', 'season', 'slate', 'next', 'injuries', 'lines'];
 /** Keys under "lines" that hold no per-player line and are copied as they are. */
 const SSP_LINES_META_KEYS = ['sources', 'updatedAt', 'oddsApi', 'check'];
+/** Top-level keys of track.json that free visitors get (plays and entries are filtered, the rest copied). */
+const SSP_TRACK_KEYS = ['generatedAt', 'schema', 'rev', 'writtenAt', 'hash', 'modelVersion', 'testing', 'rules', 'breakEven', 'needed', 'enough',
+    'payoutNote', 'summary', 'entries', 'entrySummary', 'plays', 'daily'];
+/** What is left of an entry that still has an open pick on a locked game (legs is cut down, lockedLegs added). */
+const SSP_TRACK_ENTRY_KEYS = ['id', 'file', 'slate', 'created', 'name', 'league', 'size', 'legs', 'hits', 'misses', 'ties', 'dnps', 'pending',
+    'status', 'flexMultiplier', 'powerMultiplier', 'platform', 'entryType', 'stake', 'payoutBasis', 'payoutTable', 'multiplier', 'returnUnits',
+    'breakEvenLeg'];
+// Not in the list on purpose: "theme" and "manual" are free text, and a theme describes the open
+// legs ("Best unders", "CIN@CAR shootout x4"). An entry that is shown whole keeps them.
+/** Results that mean a pick is settled: its game is over. Anything else is an open pick. */
+const SSP_TRACK_GRADED = ['win', 'loss', 'push', 'void'];
 const SSP_JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
 
 /** Where a data file is: the private copy first, then the development copy. Null when neither exists. */
@@ -233,6 +247,141 @@ function ssp_filter_linehist(object $hist): object
     return $out;
 }
 
+/** The leagues that have a live file: nfl, nba, mlb. */
+function ssp_live_leagues(): array
+{
+    $out = [];
+    foreach (SSP_DATA_NAMES as $n) {
+        if (str_ends_with($n, '-live')) {
+            $out[] = substr($n, 0, -5);
+        }
+    }
+    return $out;
+}
+
+/**
+ * The free game ids of every league, as league => [game id => true], from the live files and
+ * by the same rule the live filter uses. A league whose live file is missing or unreadable has
+ * no free game.
+ */
+function ssp_track_free_ids(int $perDate): array
+{
+    $out = [];
+    foreach (ssp_live_leagues() as $lg) {
+        $out[$lg] = [];
+        if ($perDate <= 0) {
+            continue;
+        }
+        $path = ssp_data_path($lg . '-live');
+        $raw = $path === null ? false : @file_get_contents($path);
+        $doc = is_string($raw) ? json_decode($raw, false, 512) : null;
+        unset($raw);
+        if (is_object($doc) && isset($doc->slate) && is_array($doc->slate)) {
+            foreach (ssp_free_game_ids($doc->slate, $perDate) as $id) {
+                $out[$lg]['g' . $id] = true; // prefixed: PHP would turn a numeric key into an int
+            }
+        }
+        unset($doc);
+    }
+    return $out;
+}
+
+/** Is this pick (a play or an entry leg) settled? Only a known final result counts. */
+function ssp_track_graded(mixed $pick): bool
+{
+    if (!is_object($pick) || !is_string($pick->result ?? null) || !in_array($pick->result, SSP_TRACK_GRADED, true)) {
+        return false;
+    }
+    // The pipeline's second field must not contradict the first.
+    return ($pick->status ?? null) !== 'open' && ($pick->settlement ?? null) !== 'pending';
+}
+
+/** Is this pick on one of its league's free games? */
+function ssp_track_on_free_game(mixed $pick, mixed $league, array $freeByLeague): bool
+{
+    if (!is_object($pick) || !is_string($league) || !isset($pick->gameId) || !(is_string($pick->gameId) || is_int($pick->gameId))) {
+        return false;
+    }
+    return isset($freeByLeague[$league]['g' . $pick->gameId]);
+}
+
+/**
+ * The free version of a decoded track.json. Graded picks, totals and everything else that is
+ * history stay. An open pick stays only when its game is a free game:
+ *   plays[]    open plays on other games are removed;
+ *   entries[]  an entry with an open leg on another game keeps its header and its graded legs
+ *              only, plus "lockedLegs": how many legs were taken out.
+ * Returns [filtered object, plays removed, entry legs removed].
+ *
+ * @param array<string,array<string,true>> $freeByLeague from ssp_track_free_ids()
+ */
+function ssp_filter_track(object $track, array $freeByLeague): array
+{
+    $lockedPlays = 0;
+    $lockedLegs = 0;
+    $out = new stdClass();
+    foreach (get_object_vars($track) as $k => $v) {
+        $k = (string) $k;
+        if (!in_array($k, SSP_TRACK_KEYS, true)) {
+            continue;
+        }
+        if ($k === 'plays') {
+            $kept = [];
+            foreach (is_array($v) ? $v : [] as $p) {
+                if (ssp_track_graded($p) || ssp_track_on_free_game($p, is_object($p) ? ($p->league ?? null) : null, $freeByLeague)) {
+                    $kept[] = $p;
+                } else {
+                    $lockedPlays++;
+                }
+            }
+            $v = $kept;
+        } elseif ($k === 'entries') {
+            $kept = [];
+            foreach (is_array($v) ? $v : [] as $e) {
+                if (!is_object($e)) {
+                    continue;
+                }
+                $legs = isset($e->legs) && is_array($e->legs) ? $e->legs : null;
+                $graded = [];
+                $open = 0;
+                $lock = $legs === null;
+                foreach ($legs ?? [] as $leg) {
+                    if (ssp_track_graded($leg)) {
+                        $graded[] = $leg;
+                        continue;
+                    }
+                    $open++;
+                    $lock = $lock || !ssp_track_on_free_game($leg, $e->league ?? null, $freeByLeague);
+                }
+                if (!$lock) {
+                    $kept[] = $e; // nothing to hide: every open leg is on a free game
+                    continue;
+                }
+                $cut = new stdClass();
+                foreach (get_object_vars($e) as $ek => $ev) {
+                    $ek = (string) $ek;
+                    if ($ek === 'legs' || !in_array($ek, SSP_TRACK_ENTRY_KEYS, true)) {
+                        continue;
+                    }
+                    $cut->$ek = $ev;
+                }
+                $cut->legs = $graded;
+                $cut->lockedLegs = $open;
+                $lockedLegs += $open;
+                $kept[] = $cut;
+            }
+            $v = $kept;
+        }
+        $out->$k = $v;
+    }
+    $access = new stdClass();
+    $access->tier = 'free';
+    $access->lockedPending = $lockedPlays;
+    $access->lockedEntryLegs = $lockedLegs;
+    $out->access = $access;
+    return [$out, $lockedPlays, $lockedLegs];
+}
+
 /** (group, player id) -> team, read from <league>.json only when a line needs it. */
 function ssp_team_lookup(string $league): callable
 {
@@ -268,6 +417,8 @@ function ssp_free_body(string $name, string $raw, int $perDate): string
     }
     if ($name === 'linehist') {
         $out = ssp_filter_linehist($doc);
+    } elseif ($name === 'track') {
+        [$out] = ssp_filter_track($doc, ssp_track_free_ids($perDate));
     } else {
         [$out] = ssp_filter_live($doc, $perDate, ssp_team_lookup(substr($name, 0, -5)));
     }
@@ -289,12 +440,12 @@ function ssp_bytes(string $v): int
     };
 }
 
-/** Premium <league>-live: the exact source text with "access" added as the last key. */
+/** Premium <league>-live and track: the exact source text with "access" added as the last key. */
 function ssp_premium_body(string $raw): string
 {
     $t = rtrim($raw);
     if (!str_starts_with(ltrim($t), '{') || !str_ends_with($t, '}')) {
-        throw new RuntimeException('live data file is not a JSON object');
+        throw new RuntimeException('data file is not a JSON object');
     }
     $inner = rtrim(substr($t, 0, -1));
     return $inner . (str_ends_with($inner, '{') ? '' : ',') . '"access":{"tier":"premium"}}';
@@ -318,16 +469,25 @@ function ssp_etag_matches(string $etag): bool
 
 /**
  * The cached free body for a source file, building it when needed. The cache key covers the
- * source (path, mtime, size), the free-games setting, the history file and the filter version.
- * Returns [body, key].
+ * source (path, mtime, size), the free-games setting, the filter version and the other files
+ * the result depends on: the history file for a live file, every live file for the track
+ * record (its free games move with the slates). Returns [body, key].
  */
 function ssp_free_cached(string $name, string $path, $fh, array $stat, int $perDate): array
 {
+    $others = [];
+    if ($name === 'track') {
+        foreach (ssp_live_leagues() as $lg) {
+            $others[] = $lg . '-live';
+        }
+    } elseif ($name !== 'linehist') {
+        $others[] = substr($name, 0, -5);
+    }
     $dep = [];
-    if ($name !== 'linehist') {
-        $hp = ssp_data_path(substr($name, 0, -5));
+    foreach ($others as $other) {
+        $hp = ssp_data_path($other);
         $hs = $hp === null ? false : @stat($hp);
-        $dep = $hs === false ? [] : [$hp, $hs['mtime'], $hs['size']];
+        $dep[] = $hs === false ? [$other] : [$other, $hp, $hs['mtime'], $hs['size']];
     }
     $key = substr(hash('sha256', json_encode([SSP_FILTER_VERSION, $name, $path, $stat['mtime'], $stat['size'], $perDate, $dep])), 0, 24);
     $dir = null;
@@ -399,7 +559,7 @@ function ssp_api_data(): ?array
         if ($stat === false) {
             throw new RuntimeException("data file $name could not be read");
         }
-        $gated = $name === 'linehist' || str_ends_with($name, '-live');
+        $gated = $name === 'linehist' || $name === 'track' || str_ends_with($name, '-live');
         $premium = $gated && ssp_is_premium(ssp_current_user());
         $stamp = dechex((int) $stat['mtime']) . '-' . dechex((int) $stat['size']);
         $body = null;

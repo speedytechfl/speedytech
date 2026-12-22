@@ -2,7 +2,15 @@
 declare(strict_types=1);
 // Rate limits (stored in SQLite) and the free trial.
 
-T::test('login: 10 failures per email per 15 minutes', function () {
+/** A browser on another connection: the server sees this address instead of 127.0.0.1. */
+function client_from(string $ip): Client
+{
+    $c = Env::client();
+    $c->from = $ip;
+    return $c;
+}
+
+T::test('login: 10 failures per email from one connection; the owner on another connection is not locked out', function () {
     Env::resetRates();
     [, $email] = Env::signup('lim');
     $c = Env::client();
@@ -10,18 +18,25 @@ T::test('login: 10 failures per email per 15 minutes', function () {
         T::fails($c->post('/api/login.php', ['email' => $email, 'password' => "wrong $i"]), 401, 'bad_credentials', "failure $i");
     }
     $r = $c->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']);
-    T::fails($r, 429, 'rate_limited', 'the 11th attempt is refused even with the right password');
+    T::fails($r, 429, 'rate_limited', 'the 11th attempt from that connection is refused even with the right password');
     T::ok((int) ($r['headers']['retry-after'][0] ?? 0) > 0, 'Retry-After is sent');
     T::fails($c->post('/api/login.php', ['email' => ' ' . strtoupper($email), 'password' => 'correct horse 1']), 429, 'rate_limited', 'same email written differently');
+    T::eq((int) Env::val("SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'login_pair' GROUP BY subject)"), 10, 'the count per email and connection stops at 10');
+    T::eq((int) Env::val("SELECT COUNT(*) FROM rate_events WHERE subject LIKE '%' || ? || '%'", [$email]), 0, 'the email itself is not stored with the attempts');
+    // The point of counting per connection: somebody else's wrong guesses do not lock the owner out.
+    $owner = client_from('127.0.0.2');
+    T::passes($owner->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), 'the owner signs in from another connection');
+    T::eq($owner->get('/api/me.php')['json']['user']['email'] ?? null, $email, 'and is signed in');
+    T::fails($c->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), 429, 'rate_limited', 'the owner\'s sign-in did not reopen the door for the guessing connection');
     [, $other] = Env::signup('lim');
     T::passes(Env::client()->post('/api/login.php', ['email' => $other, 'password' => 'correct horse 1']), 'another email is not affected');
     Env::clock(901);
     T::passes($c->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), 'allowed again after 15 minutes');
     Env::clock(0);
-    T::ok((int) Env::val("SELECT COUNT(*) FROM rate_events WHERE bucket = 'login_email'") <= 10, 'attempts live in the database');
+    Env::resetRates();
 });
 
-T::test('login: a correct sign-in clears the count for that email', function () {
+T::test('login: a correct sign-in clears the count for that email on that connection', function () {
     Env::resetRates();
     [, $email] = Env::signup('lim');
     $c = Env::client();
@@ -31,6 +46,31 @@ T::test('login: a correct sign-in clears the count for that email', function () 
         }
         T::passes($c->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), 'success in between');
     }
+    Env::resetRates();
+});
+
+T::test('login: 100 failures per email across all connections', function () {
+    Env::resetRates();
+    [, $email] = Env::signup('lim');
+    // Ten connections, ten wrong guesses each: every one is inside its own limit.
+    $handles = [];
+    for ($ip = 2; $ip <= 11; $ip++) {
+        for ($i = 0; $i < 10; $i++) {
+            $handles[] = client_from("127.0.0.$ip")->handle('POST', '/api/login.php', ['email' => $email, 'password' => "guess $ip-$i"], ['X-SSP' => '1', 'Content-Type' => 'application/json']);
+        }
+    }
+    $codes = array_count_values(array_map(static fn ($r) => $r['status'], parallel($handles)));
+    T::eq($codes, [401 => 100], 'the first 100 guesses were all checked');
+    $fresh = client_from('127.0.0.12');
+    $r = $fresh->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']);
+    T::fails($r, 429, 'rate_limited', 'after 100 failures the email is closed to every connection, right password or not');
+    T::ok((int) ($r['headers']['retry-after'][0] ?? 0) > 0, 'Retry-After is sent');
+    [, $other] = Env::signup('lim');
+    T::passes($fresh->post('/api/login.php', ['email' => $other, 'password' => 'correct horse 1']), 'other accounts are not affected');
+    Env::clock(901);
+    T::passes($fresh->post('/api/login.php', ['email' => $email, 'password' => 'correct horse 1']), 'open again after 15 minutes');
+    Env::clock(0);
+    Env::resetRates();
 });
 
 T::test('login: 30 failures per address per 15 minutes', function () {
@@ -45,7 +85,7 @@ T::test('login: 30 failures per address per 15 minutes', function () {
     Env::resetRates();
 });
 
-T::test('login: parallel guesses cannot outrun the per-email limit', function () {
+T::test('login: parallel guesses cannot outrun the limit', function () {
     Env::resetRates();
     [, $email] = Env::signup('race');
     $handles = [];

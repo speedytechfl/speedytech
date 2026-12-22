@@ -4,8 +4,13 @@ declare(strict_types=1);
 // The Stripe API is the fake in test/php/fake-stripe.php; webhooks are signed by the test with
 // the secret the fake handed out when the endpoint was created.
 
-const KEY_ONE = 'sk_test_validONEXabcdefgh1234';
-const KEY_TWO = 'sk_test_validTWOXabcdefgh5678';
+// The fake keys are put together from pieces, so secret scanners on the public repository never
+// mistake them for real Stripe keys.
+const SK_TEST = 'sk_' . 'test_';
+const SK_LIVE = 'sk_' . 'live_';
+const RK_TEST = 'rk_' . 'test_';
+const KEY_ONE = SK_TEST . 'validONEXabcdefgh1234';
+const KEY_TWO = SK_TEST . 'validTWOXabcdefgh5678';
 
 function stripe_connect(string $key = KEY_ONE, array $headers = []): array
 {
@@ -67,20 +72,33 @@ T::test('payments off: checkout, portal and webhook say so', function () {
 T::test('stripe_connect: key checks, https, product, price, webhook endpoint, portal configuration', function () {
     Env::resetRates();
     Env::stripeClearRequests();
-    foreach (['', 'pk_test_validONEXabcdefgh', 'sk_test_short', 'sk_prod_validONEXabcdefgh', 'sk_test_valid ONEX', null, ['sk_test_validONEXabcdefgh']] as $bad) {
+    foreach (['', 'pk_' . 'test_validONEXabcdefgh', SK_TEST . 'short', 'sk_' . 'prod_validONEXabcdefgh', SK_TEST . 'valid ONEX', null, [SK_TEST . 'validONEXabcdefgh']] as $bad) {
         T::fails(Env::admin()->post('/api/admin.php', ['action' => 'stripe_connect', 'secretKey' => $bad]), 400, 'stripe_key_invalid', 'key ' . T::show($bad));
     }
     T::eq(count(Env::stripeRequests()), 0, 'badly shaped keys never reach Stripe');
-    T::fails(stripe_connect('sk_test_rejectedByStripe0000'), 400, 'stripe_key_invalid', 'a key Stripe rejects');
+    T::fails(stripe_connect(SK_TEST . 'rejectedByStripe0000'), 400, 'stripe_key_invalid', 'a key Stripe rejects');
+    // No site address is stored yet (the admin was made without the claim): the first connect
+    // takes it from its own request, and that request must be https.
+    $siteOrigin = static fn () => Env::val("SELECT value FROM settings WHERE key = 'site_origin'");
+    Env::db()->exec("DELETE FROM settings WHERE key = 'site_origin'");
     T::fails(stripe_connect(KEY_ONE, ['Host' => 'www.example.com']), 400, 'https_required', 'plain http on a public host');
     T::eq(Env::admin()->get('/api/admin.php?action=overview')['json']['settings']['stripe']['connected'], false, 'not connected after the refusals');
     T::eq(Env::stripeState()['webhooks'], [], 'nothing was created at Stripe');
+    T::eq($siteOrigin(), null, 'and no site address was stored');
 
-    // Behind https the webhook is registered on the public https address.
+    // Behind https the webhook is registered on the public https address, which becomes the site address.
     $r = stripe_connect(KEY_ONE, ['Host' => 'www.example.com', 'X-Forwarded-Proto' => 'https']);
     T::passes($r, 'connect over https');
     $hooks = array_values(Env::stripeState()['webhooks']);
     T::eq($hooks[0]['url'] ?? null, 'https://www.example.com/api/webhook.php', 'webhook URL is <origin>/api/webhook.php');
+    T::eq($siteOrigin(), 'https://www.example.com', 'the first connect stores the site address');
+    T::eq(Env::admin()->get('/api/admin.php?action=overview')['json']['settings']['siteOrigin'], 'https://www.example.com', 'shown as settings.siteOrigin');
+
+    // From now on the stored address decides, not the Host of whoever connects.
+    T::passes(stripe_connect(KEY_ONE, ['Host' => 'evil.example', 'X-Forwarded-Proto' => 'https']), 'connect again with another Host');
+    T::eq(array_values(array_unique(array_column(Env::stripeState()['webhooks'], 'url'))), ['https://www.example.com/api/webhook.php'], 'the webhook stays on the stored address');
+    T::eq($siteOrigin(), 'https://www.example.com', 'and the stored address is unchanged');
+    T::passes(Env::admin()->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => Env::$base]), 'the admin moves the site address to the test server');
 
     Env::stripeClearRequests();
     $r = stripe_connect();
@@ -148,7 +166,7 @@ T::test('stripe_connect: portal failure is a warning; restricted keys; price cha
     T::fails($r, 502, 'stripe_error', 'connect fails when the webhook endpoint cannot be created');
     Env::stripeSet(['flags', 'fail'], []);
 
-    T::passes(stripe_connect('rk_test_validONEXrestricted99'), 'a restricted key that cannot read the account is checked against the balance');
+    T::passes(stripe_connect(RK_TEST . 'validONEXrestricted99'), 'a restricted key that cannot read the account is checked against the balance');
     T::passes(stripe_connect(), 'back to the normal key');
 
     // A new price for new subscribers when the owner changes the price.
@@ -206,6 +224,64 @@ T::test('checkout: creates the right Checkout Session; coming back from it prove
     Env::stripeSet(['flags', 'fail'], []);
 });
 
+T::test('site address: Stripe return URLs come from the stored address, not from the request Host', function () {
+    Env::resetRates();
+    $admin = Env::admin();
+    $forged = [['Host' => 'evil.example'], ['Host' => 'evil.example', 'X-Forwarded-Proto' => 'https'], ['Host' => 'evil.example:444', 'X-Forwarded-Host' => 'evil.example', 'X-Forwarded-Proto' => 'https']];
+    foreach ($forged as $i => $h) {
+        [$c] = buyer();
+        Env::stripeClearRequests();
+        $r = $c->post('/api/checkout.php', [], $h);
+        T::passes($r, "checkout sent with another Host still works ($i)");
+        $p = Env::stripeRequests('POST /v1/checkout/sessions')[0]['params'];
+        T::eq([$p['success_url'], $p['cancel_url']], [Env::$base . '/#/account?paid=1', Env::$base . '/#/pricing?canceled=1'], "success and cancel URLs use the stored address ($i)");
+        T::ok(!str_contains(json_encode(Env::stripeRequests()), 'evil.example'), "the forged host reached Stripe nowhere ($i)");
+    }
+    [$s] = subscriber('origin');
+    Env::stripeClearRequests();
+    T::passes($s->post('/api/portal.php', [], $forged[1]), 'portal sent with another Host still works');
+    T::eq(Env::stripeRequests('POST /v1/billing_portal/sessions')[0]['params']['return_url'], Env::$base . '/#/account', 'the portal return URL uses the stored address');
+
+    // The setting is what moves the links.
+    T::passes($admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => 'https://www.example.com']), 'change the site address');
+    [$c] = buyer();
+    Env::stripeClearRequests();
+    T::passes($c->post('/api/checkout.php'), 'checkout');
+    T::eq(Env::stripeRequests('POST /v1/checkout/sessions')[0]['params']['success_url'], 'https://www.example.com/#/account?paid=1', 'checkout follows the setting');
+    T::passes($s->post('/api/portal.php'), 'portal');
+    T::eq(Env::stripeRequests('POST /v1/billing_portal/sessions')[0]['params']['return_url'], 'https://www.example.com/#/account', 'portal follows the setting');
+    T::passes($admin->post('/api/admin.php', ['action' => 'settings', 'siteOrigin' => Env::$base]), 'back to the test address');
+});
+
+T::test('checkout: requests of one account at the same moment leave exactly one open Checkout Session', function () {
+    Env::resetRates();
+    [$c, $email, $id] = buyer('twice');
+    T::passes($c->post('/api/checkout.php'), 'an earlier checkout that was never paid');
+    $handles = [];
+    for ($i = 0; $i < 6; $i++) {
+        $handles[] = $c->handle('POST', '/api/checkout.php', '{}', ['X-SSP' => '1', 'Content-Type' => 'application/json']);
+    }
+    $res = parallel($handles);
+    $ok = array_values(array_filter($res, static fn ($r) => $r['status'] === 200));
+    // Requests that truly overlap lose (429); one that starts after another has finished replaces
+    // that one's session, as two clicks in a row always did. Either way one session is left open.
+    T::ok(count($ok) >= 1, 'at least one request gets a checkout URL: ' . implode(' ', array_column($res, 'status')));
+    foreach ($res as $r) {
+        if ($r['status'] !== 200) {
+            T::fails($r, 429, 'rate_limited', 'the others are asked to try again');
+        }
+    }
+    $open = array_keys(array_filter(Env::stripeState()['checkout_sessions'], static fn ($s) => ($s['params']['client_reference_id'] ?? null) === (string) $id && $s['status'] === 'open'));
+    T::eq(count($open), 1, 'only one session of this account can still be paid');
+    T::eq(Env::userRow($email)['stripe_checkout_id'], $open[0] ?? null, 'and it is the one the account remembers');
+    T::ok(in_array($open[0] ?? null, array_map(static fn ($r) => basename((string) ($r['json']['url'] ?? '')), $ok), true), 'and its URL was handed out');
+    // One after the other still works: the newer checkout replaces the older one.
+    $r = $c->post('/api/checkout.php');
+    T::passes($r, 'a later checkout');
+    $open = array_keys(array_filter(Env::stripeState()['checkout_sessions'], static fn ($s) => ($s['params']['client_reference_id'] ?? null) === (string) $id && $s['status'] === 'open'));
+    T::eq($open, [basename($r['json']['url'])], 'again exactly one open session');
+});
+
 T::test('checkout with a pending discount: coupon created once at Stripe and applied', function () {
     Env::resetRates();
     $half = mkcode(['code' => 'PAY-HALF3', 'kind' => 'discount', 'percentOff' => 50, 'months' => 3]);
@@ -259,7 +335,7 @@ T::test('webhook: signature is checked (wrong secret, tampering, stale or missin
     $t = time();
     $eventsBefore = (int) Env::val('SELECT COUNT(*) FROM stripe_events');
     $bad = [
-        'wrong secret' => ['secret' => 'whsec_not_the_secret'],
+        'wrong secret' => ['secret' => 'whsec_' . 'not_the_secret'],
         'timestamp 301 s old' => ['t' => $t - 301],
         'timestamp 301 s ahead' => ['t' => $t + 301],
         'no v1' => ['header' => 't={t}'],
@@ -605,6 +681,21 @@ T::test('deleting an account cancels the subscription first, and refuses when St
     T::eq([Env::stripeState()['subscriptions']['sub_multi']['status'], Env::stripeState()['subscriptions']['sub_multi_b']['status']], ['canceled', 'canceled'], 'both cancelled');
 });
 
+T::test('reconnecting the same Stripe account re-reads every subscription (events sent while disconnected never arrived)', function () {
+    T::passes(stripe_connect(), 'connected');
+    [$c, $email, $id] = subscriber('gap');
+    T::eq($c->get('/api/me.php')['json']['access']['tier'], 'premium', 'subscribed');
+    T::passes(Env::admin()->post('/api/admin.php', ['action' => 'stripe_disconnect']), 'disconnect');
+    // The subscription ends at Stripe while this site is not listening.
+    Env::subscription('sub_gap', 'cus_gap', $id, ['status' => 'canceled']);
+    T::passes(stripe_connect(), 'the same account again');
+    T::eq(Env::userRow($email)['stripe_subscription_id'], 'sub_gap', 'the subscription is still on the account');
+    Env::stripeClearRequests();
+    $a = $c->get('/api/me.php')['json']['access'];
+    T::eq(array_map(static fn ($q) => $q['method'] . ' ' . $q['path'], Env::stripeRequests()), ['GET /v1/subscriptions/sub_gap'], 'the next ordinary page load asks Stripe, without waiting six hours');
+    T::eq([$a['tier'], $a['sub']['status'] ?? null], ['free', 'canceled'], 'and the ended subscription gives no access any more');
+});
+
 T::test('stripe_disconnect, and connecting a different account or mode', function () {
     [$c, $email, $id] = subscriber('keep');
     $admin = Env::admin();
@@ -633,7 +724,7 @@ T::test('stripe_disconnect, and connecting a different account or mode', functio
     T::eq((int) Env::val('SELECT COUNT(*) FROM promo_codes WHERE stripe_coupon_id IS NOT NULL'), 0, 'coupon ids of the other account were cleared');
 
     [$d, $email2] = subscriber('mode');
-    $r = stripe_connect('sk_live_validTWOXlivelive7777');
+    $r = stripe_connect(SK_LIVE . 'validTWOXlivelive7777');
     T::passes($r, 'switch the same account from test to live');
     T::eq([$r['json']['stripe']['mode'], $r['json']['stripe']['keyLast4']], ['live', '7777'], 'live mode');
     T::eq(Env::userRow($email2)['sub_status'], null, 'test-mode subscriptions do not carry over to live');

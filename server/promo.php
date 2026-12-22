@@ -64,18 +64,27 @@ function ssp_code_json(array $c): array
 /**
  * Redeem a code for a user. Everything happens under one write lock:
  *   - the counter only moves while it is below the cap (so parallel requests cannot over-redeem),
- *   - the UNIQUE (code_id, user_id) row makes a second redemption by the same account impossible.
+ *   - the UNIQUE (code_id, user_id) row makes a second redemption by the same account impossible,
+ *   - the (code_id, mark) row does the same for the person behind the account (see ssp_email_mark).
  * Returns the code row.
  */
 function ssp_redeem(int $userId, string $code): array
 {
     return ssp_tx(static function () use ($userId, $code): array {
         $now = ssp_now();
+        $email = ssp_val('SELECT email FROM users WHERE id = ?', [$userId]);
+        if (!is_string($email)) {
+            throw new SspApiError('not_signed_in', 'Please sign in first.', 401);
+        }
+        $mark = ssp_email_mark($email);
         $c = ssp_row('SELECT * FROM promo_codes WHERE code = ?', [$code]);
         if ($c === null || (int) $c['active'] !== 1) {
             throw new SspApiError('bad_code', 'That code is not valid.', 404);
         }
-        if (ssp_val('SELECT 1 FROM redemptions WHERE code_id = ? AND user_id = ?', [$c['id'], $userId]) !== null) {
+        // Once per account, and once per person: the mark also remembers an account that was
+        // deleted and made again, and other spellings of the same address.
+        if (ssp_val('SELECT 1 FROM redemptions WHERE code_id = ? AND user_id = ?', [$c['id'], $userId]) !== null
+            || ssp_val('SELECT 1 FROM promo_marks WHERE code_id = ? AND mark = ?', [$c['id'], $mark]) !== null) {
             throw new SspApiError('already_redeemed', 'You have already used that code.', 409);
         }
         if ($c['expires_at'] !== null && (int) $c['expires_at'] <= $now) {
@@ -86,6 +95,7 @@ function ssp_redeem(int $userId, string $code): array
             throw new SspApiError('code_used_up', 'That code has been used the maximum number of times.', 409);
         }
         ssp_q('INSERT INTO redemptions (code_id, user_id, redeemed_at) VALUES (?, ?, ?)', [$c['id'], $userId, $now]);
+        ssp_q('INSERT OR IGNORE INTO promo_marks (code_id, mark) VALUES (?, ?)', [$c['id'], $mark]);
         if ($c['kind'] === 'days') {
             ssp_q('UPDATE users SET comp_until = MAX(COALESCE(comp_until, 0), ?) + ? WHERE id = ?', [$now, (int) $c['days'] * 86400, $userId]);
         } elseif ($c['kind'] === 'lifetime') {
