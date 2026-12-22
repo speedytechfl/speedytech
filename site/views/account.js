@@ -2,6 +2,7 @@
 // Only reached with the accounts backend. Everything the server or the user typed goes through
 // ctx.esc before it is put in markup; messages are set with textContent.
 import * as A from '../lib/account.js';
+import { themePicker } from './theme.js';
 
 // Survives re-renders: the page is redrawn whenever the session changes.
 const st = { email: '', flash: null, paid: null, promo: null };
@@ -153,6 +154,7 @@ function signedIn(el, ctx) {
         <div class="plan-acts">${upgrade}${subbed ? '<button type="button" class="btn" id="portal">Manage Billing</button>' : ''}<a class="link small" href="#/pricing">Compare Free and Premium</a></div>
         <p class="fmsg" role="alert" id="plan-msg"></p>
       </section>
+      <div class="acct-col">
       <section class="panel pad acct-sec" aria-labelledby="h-promo">
         <h2 id="h-promo">Promo Code</h2>
         <form id="f-promo" class="rowform" novalidate>
@@ -161,6 +163,12 @@ function signedIn(el, ctx) {
           <p class="fmsg${promo ? ' ok' : ''}" role="alert">${promo ? esc(promo) : ''}</p>
         </form>
       </section>
+      <section class="panel pad acct-sec" aria-labelledby="h-theme">
+        <h2 id="h-theme">Theme</h2>
+        <p class="muted">Auto follows this device's light or dark setting. The choice is saved on this device only.</p>
+        ${themePicker('h-theme')}
+      </section>
+      </div>
       <section class="panel pad acct-sec" aria-labelledby="h-pass">
         <h2 id="h-pass">Password</h2>
         <form id="f-pass" class="stack" novalidate>

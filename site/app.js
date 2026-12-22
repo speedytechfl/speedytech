@@ -7,6 +7,7 @@ import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expe
 import * as A from './lib/account.js';
 import { renderAccount, renderPricing, renderReset } from './views/account.js';
 import { renderTerms, renderPrivacy } from './views/legal.js';
+import { startTheme } from './views/theme.js';
 
 // Stake suggestions stay off until the track record has enough graded picks to back them.
 // With this off the site shows a neutral price check instead of units, everywhere.
@@ -45,6 +46,8 @@ const appStyle = (name) => APP_STYLE[name] || ['var(--app-other)', String(name).
 const appBadge = (name) => { const [c, t] = appStyle(name); return `<i class="appb" style="--ac:${c}">${t}</i>`; };
 const appShort = (name) => String(name).replace('DraftKings ', '');
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
+
+startTheme(); // Night, Day or Auto: works before any data arrives, in either mode
 
 const S = { meta: null, league: null, view: null, h: null, live: null, render: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'steady', dir: -1, limit: 250, minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), slot: store.get('slot', 'all'), app: store.get('app', 'PrizePicks'), play: store.get('play', 'flex6'), theirs: store.get('theirs', {}) };
 // Ordered by what people check first when they decide. Calculators and How It Works are reference pages.
@@ -202,7 +205,7 @@ function spark(p, marketKey, line, n = 10, w = 86, h = 26, lc = '') {
   const g = D.relevantGames(S.h, p, marketKey).slice(0, n).reverse();
   if (!g.length) return '';
   const max = Math.max(line || 0, ...g.map((x) => x.v), 1), bw = w / n, y = (v) => 2 + (h - 4) * (1 - v / max);
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-gp="${p.group}|${p.id}|${marketKey}|${line ?? ''}">${g.map((x, i) => `<rect data-gi="${g.length - 1 - i}" x="${(n - g.length + i) * bw + 1}" y="${Math.min(y(x.v), h - 3)}" width="${bw - 2}" height="${Math.max(2, h - 1 - y(x.v))}" rx="1.5"${x.low ? ' opacity=".4"' : ''} fill="${line === null || line === undefined ? 'var(--muted)' : x.v > line ? 'var(--over)' : x.v < line ? 'var(--under)' : 'var(--push)'}"/>`).join('')}${line !== null && line !== undefined ? `<line x1="0" x2="${w}" y1="${y(line)}" y2="${y(line)}" stroke="${lc || 'var(--text)'}" stroke-width="1" stroke-dasharray="2 2" opacity="${lc ? 1 : 0.7}" vector-effect="non-scaling-stroke"/>` : ''}</svg>`;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-gp="${p.group}|${p.id}|${marketKey}|${line ?? ''}">${g.map((x, i) => `<rect data-gi="${g.length - 1 - i}" x="${(n - g.length + i) * bw + 1}" y="${Math.min(y(x.v), h - 3)}" width="${bw - 2}" height="${Math.max(2, h - 1 - y(x.v))}" rx="1.5"${x.low ? ' opacity=".4"' : ''} fill="${line === null || line === undefined ? 'var(--muted)' : x.v > line ? 'var(--bar-over)' : x.v < line ? 'var(--bar-under)' : 'var(--push)'}"/>`).join('')}${line !== null && line !== undefined ? `${lc ? `<line class="ln-case" x1="0" x2="${w}" y1="${y(line)}" y2="${y(line)}" vector-effect="non-scaling-stroke"/>` : ''}<line x1="0" x2="${w}" y1="${y(line)}" y2="${y(line)}" stroke="${lc || 'var(--text)'}" stroke-width="1" stroke-dasharray="2 2" opacity="${lc ? 1 : 0.7}" vector-effect="non-scaling-stroke"/>` : ''}</svg>`;
 }
 /** Tile colour: green when the number is good for the over, red when it is bad, plain when it is in between. */
 const tone = (v) => (v > 0 ? ' good' : v < 0 ? ' bad' : '');
@@ -857,7 +860,7 @@ function viewGames() {
     const sp = (x) => (x > 0 ? `+${x}` : `${x}`);
     const rt = g.state === 'pre' ? rateGame(S.h, S.live, g) : null;
     const rate = rt && rt.verdict !== 'none' ? `<div class="rate ${rt.verdict}"><div class="rate-h">${RATE[rt.verdict] || RATE.mixed}</div>${rt.reasons.map((r) => `<div class="rate-r">${tri(r.pts)}<span>${esc(sentence(r.text))}</span></div>`).join('')}</div>` : '';
-    return `<div class="panel game ${rt ? `rate-${rt.verdict}` : ''}" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span><span>${esc(g.tv || '')}</span></div>
+    return `<div class="panel game ${rt ? `rate-${rt.verdict}` : ''}" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span>${g.tv ? `<span class="tv" data-tip="${esc(g.tv)}">${esc(g.tv)}</span>` : ''}</div>
     ${side(g, g.away, g.awayRecord, g.as, o?.awayML)}${side(g, g.home, g.homeRecord, g.hs, o?.homeML)}
     ${o ? `<div class="odds"><div><label>Spread</label><b>${esc(g.home)} ${o.spread === null ? '–' : sp(o.spread)}</b>${mv(o.spread, o.open?.spread, sp)}</div><div><label>Total</label><b>${o.total ?? '–'}</b> <span class="small price detail">${odds(o.overOdds)} / ${odds(o.underOdds)}</span>${mv(o.total, o.open?.total)}</div><div data-tip="The moneyline with the sportsbook's margin removed"><label>Win Chance</label><b>${dv ? `${esc(g.home)} ${pct(dv.a)}` : '–'}</b>${mv(o.homeML, o.open?.homeML, odds)}</div></div>` : ''}
     <div class="small muted">${[g.venue, g.indoor === true ? 'Indoors' : null, g.weather?.text ? `${g.weather.text}${g.weather.temp !== null ? `, ${g.weather.temp}°F` : ''}` : null, g.note].filter(Boolean).map(esc).join(' · ')}</div>
@@ -1148,10 +1151,15 @@ function bars(items, { line, avg = null, label = '', aria = '' }) {
   const { top, ticks } = axis(Math.max(line ?? 0, ...items.map((x) => x.v), 1) * 1.04);
   const y = (v) => T0 + (H - T0 - B) * (1 - v / top), step = (W - L - R) / n, bw = Math.min(phone ? 30 : 56, step * 0.7);
   const labels = step >= (phone ? 34 : 44), vals = step >= (phone ? 24 : 30), ly = y(line);
+  const at = (i) => L + step * i + step / 2, barTop = (x) => Math.min(y(x.v), y(0) - 2);
+  // Bars, then the light casing under the line (Day only: dark dashes on dark bars need it), then the numbers.
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
   ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${Number(t.toFixed(2))}</text>`).join('')}
-  ${items.map((x, i) => { const cx = L + step * i + step / 2, t = Math.min(y(x.v), y(0) - 2), c = x.v > line ? 'var(--over)' : x.v < line ? 'var(--under)' : 'var(--push)';
-    return `<rect class="bar" x="${cx - bw / 2}" y="${t}" width="${bw}" height="${y(0) - t}" rx="3" fill="${c}"${x.low ? ' opacity=".4"' : ''} ${x.attr}/>${vals ? `<text class="val" x="${cx}" y="${t - 5}" text-anchor="middle">${f1(x.v)}</text>` : ''}${labels ? `<text x="${cx}" y="${H - B + 16}" text-anchor="middle" class="${x.tickCls}">${esc(x.tick)}</text><text class="hov" ${x.attr} x="${cx}" y="${H - B + 31}" text-anchor="middle">${esc(x.sub)}</text>` : ''}`; }).join('')}
+  ${items.map((x, i) => { const cx = at(i), t = barTop(x), c = x.v > line ? 'var(--bar-over)' : x.v < line ? 'var(--bar-under)' : 'var(--push)';
+    return `<rect class="bar" x="${cx - bw / 2}" y="${t}" width="${bw}" height="${y(0) - t}" rx="3" fill="${c}"${x.low ? ' opacity=".4"' : ''} ${x.attr}/>`; }).join('')}
+  <line class="ln-case" x1="${L}" x2="${W - R}" y1="${ly}" y2="${ly}"/>
+  ${items.map((x, i) => { const cx = at(i), t = barTop(x);
+    return `${vals ? `<text class="val" x="${cx}" y="${t - 5}" text-anchor="middle">${f1(x.v)}</text>` : ''}${labels ? `<text x="${cx}" y="${H - B + 16}" text-anchor="middle" class="${x.tickCls}">${esc(x.tick)}</text><text class="hov" ${x.attr} x="${cx}" y="${H - B + 31}" text-anchor="middle">${esc(x.sub)}</text>` : ''}`; }).join('')}
   ${avg !== null ? `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(avg)}" y2="${y(avg)}"/>` : ''}
   <line class="ln" x1="${L}" x2="${W - R}" y1="${ly}" y2="${ly}"/>${phone ? `<text class="lnlabel" x="${W - R}" y="14" text-anchor="end">${esc(label)}</text>` : `<text class="lnlabel" x="${W - R + 8}" y="${ly + 4}">${esc(label)}</text>`}</svg>`;
 }

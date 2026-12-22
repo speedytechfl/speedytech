@@ -25,7 +25,7 @@ td > .tr-who { width: max-content; }
 .tr-res { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; border-radius: var(--r-sm); font-weight: 700; font-size: var(--fs-sm); background: var(--panel2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 .tr-res.o { background: var(--over-solid); color: var(--on-solid); box-shadow: none; }
 .tr-res.u { background: var(--accent); color: var(--on-solid); box-shadow: none; }
-.tr-res.push, .tr-res.void { background: var(--line-2); color: var(--on-solid); box-shadow: none; }
+.tr-res.push, .tr-res.void { background: var(--push-solid); color: var(--on-solid); box-shadow: none; }
 .tr-row.win td:first-child { box-shadow: inset 3px 0 0 var(--over); }
 .tr-row.loss td:first-child { box-shadow: inset 3px 0 0 var(--under); }
 .tr-entries { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--s3); }

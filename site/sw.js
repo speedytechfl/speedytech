@@ -8,9 +8,9 @@
 // 2. The data files are kept in their own cache, keyed by file name only (no cookie, no token).
 //    When the plan changes or the user signs out the page says so, and every stored file that
 //    the server cuts differently per plan is thrown away.
-const CACHE = 'ssp-v3';
+const CACHE = 'ssp-v4';
 const DATA = 'ssp-data-v3';
-const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'lib/account.js', 'views/track.css', 'views/track.js', 'views/account.css', 'views/account.js', 'views/legal.js', 'app.webmanifest', 'icons/icon-192.png'];
+const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'lib/account.js', 'lib/theme.js', 'views/track.css', 'views/track.js', 'views/account.css', 'views/account.js', 'views/legal.js', 'views/theme.js', 'app.webmanifest', 'icons/icon-192.png'];
 const API = new URL('api/', self.registration.scope).pathname;
 const NAME = /^[a-z0-9-]{1,40}$/;
 
