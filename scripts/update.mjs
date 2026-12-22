@@ -37,6 +37,8 @@ async function loadGames(league, seasonYear, list, fetchOne) {
       if (!fresh.rows.length) { if (cached) return cached; failed++; log(`  ! ${league} game ${g.id} (${g.away}@${g.home}) has no box score yet`); return null; }
       // A re-check whose roster request failed must not throw away a participation record we already hold.
       if (cached && espn.partOk(cached.part) && !espn.partOk(fresh.part)) { fresh.part = cached.part; fresh.partAt = cached.partAt; }
+      // Same for team totals: a re-check that came back without them keeps the ones we hold.
+      if (cached) for (const k of ['tp', 'pl']) if (cached[k] && !fresh[k]) fresh[k] = cached[k];
       await writeJson(path, fresh);
       fetched++;
       return fresh;
@@ -77,6 +79,34 @@ async function ensureParticipation(league, seasonYear, games, teams) {
   return { fetched, unknown };
 }
 
+/**
+ * NFL: time of possession and offensive plays per team (`tp`, `pl`, [home, away]). New downloads
+ * carry them already; games cached before the fields existed are filled in here, one summary
+ * request each, at most TOTALS_PER_RUN per run and the newest first, so a warm cache catches up
+ * over a few runs without a burst. A failed request (or a game ESPN has no figure for) is left
+ * without the fields and asked again six hours later. Once every game has them this does nothing.
+ */
+async function ensureTeamTotals(league, seasonYear, games) {
+  if (league !== 'nfl') return { fetched: 0, left: 0 };
+  const dir = join(CACHE, league, String(seasonYear), 'games');
+  const now = Date.now();
+  const due = espn.teamTotalsDue(games, now);
+  if (!due.length) return { fetched: 0, left: 0 };
+  let fetched = 0;
+  await pool(due, 4, async (g) => {
+    try {
+      const t = await espn.fetchTeamTotals(league, g.id);
+      if (t.tp) { g.tp = t.tp; fetched++; }
+      if (t.pl) g.pl = t.pl;
+    } catch { /* asked again later */ }
+    g.ttAt = now;
+    await writeJson(join(dir, `${g.id}.json`), g).catch(() => {});
+  });
+  const left = games.filter((g) => !g.tp).length;
+  log(`  ${league} time of possession: ${fetched} of ${due.length} game(s) filled in${left ? `; ${left} still to do (${espn.TOTALS_PER_RUN} per run)` : '; all games have it'}`);
+  return { fetched, left };
+}
+
 /** Finished games played within the last 10 days, or a game coming up, means the season is live. */
 function seasonState(games, slate) {
   const last = games.length ? Date.parse(games.at(-1).date) : 0;
@@ -93,6 +123,7 @@ async function runEspnLeague(league) {
   const statKeys = LEAGUES[league].groups.all.stats;
   const { games, fetched, failed } = await loadGames(league, season.year, list, (g) => espn.fetchGame(league, g, statKeys));
   await ensureParticipation(league, season.year, games, teams);
+  await ensureTeamTotals(league, season.year, games).catch((e) => log(`  ! ${league} time of possession: ${e.message}`));
   const missing = list.filter((g) => !games.some((x) => x.id === g.id)).map((g) => ({ id: g.id, d: g.date, h: g.home, a: g.away }));
   const skill = league === 'nfl' ? [...new Set(games.flatMap((g) => g.rows.filter((r) => r.s.passAtt + r.s.rushAtt + r.s.targets > 0).map((r) => r.id)))] : [];
   const rosters = await espn.fetchRosters(league, teams, CACHE, skill);

@@ -214,6 +214,57 @@ export function nflRows(box, sideOf, statKeys) {
   return [...byId.values()];
 }
 
+// ---- team totals (NFL): time of possession and offensive plays -------------
+
+/** "34:17" -> 2057 seconds. Anything that is not minutes:seconds -> null. */
+export function clockSeconds(v) {
+  const m = /^(\d{1,3}):([0-5]\d)$/.exec(String(v ?? '').trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * Team totals from an NFL summary's boxscore.teams[].statistics: { tp: [homeSeconds, awaySeconds],
+ * pl: [homePlays, awayPlays] }. A pair is left out unless both teams have a usable figure, so a
+ * half-filled box score is never stored. Pure (unit tested against a recorded summary).
+ */
+export function nflTeamTotals(box, sideOf = {}) {
+  const tp = [null, null], pl = [null, null];
+  for (const t of box?.teams || []) {
+    const side = t.homeAway === 'home' ? 0 : t.homeAway === 'away' ? 1 : sideOf[t.team?.abbreviation] === 1 ? 0 : sideOf[t.team?.abbreviation] === 0 ? 1 : null;
+    if (side === null) continue;
+    const stat = (name) => (t.statistics || []).find((s) => s.name === name);
+    const pos = stat('possessionTime');
+    const secs = clockSeconds(pos?.displayValue) ?? (Number.isInteger(pos?.value) ? pos.value : null);
+    if (secs > 0) tp[side] = secs;
+    const plays = stat('totalOffensivePlays');
+    const n = /^\d+$/.test(String(plays?.displayValue ?? '')) ? Number(plays.displayValue) : Number.isInteger(plays?.value) ? plays.value : null;
+    if (n > 0) pl[side] = n;
+  }
+  const out = {};
+  if (tp[0] !== null && tp[1] !== null) out.tp = tp;
+  if (pl[0] !== null && pl[1] !== null) out.pl = pl;
+  return out;
+}
+
+/** Team totals for one finished NFL game (one summary request). Throws when the request fails. */
+export async function fetchTeamTotals(league, gameId, fetchJson = getJson) {
+  const d = await fetchJson(url(league, `summary?event=${gameId}`), { retries: 1 });
+  return nflTeamTotals(d?.boxscore || {});
+}
+
+/** How many games one run back-fills with team totals (one request each; the server runs every 10 minutes). */
+export const TOTALS_PER_RUN = 40;
+
+/**
+ * Cached NFL games still without time of possession, newest first, at most `max`. A game that was
+ * asked and had none (or whose request failed) is asked again after `retryMs`, not on every run.
+ */
+export function teamTotalsDue(games, now = Date.now(), max = TOTALS_PER_RUN, retryMs = 6 * 3600000) {
+  return games.filter((g) => !g.tp && !(g.ttAt && now - g.ttAt < retryMs))
+    .sort((x, y) => String(y.date).localeCompare(String(x.date)) || String(y.id).localeCompare(String(x.id)))
+    .slice(0, Math.max(0, max));
+}
+
 /** Participation records are rebuilt when this changes (older ones counted not-dressed players as "played"). */
 export const PART_VERSION = 2;
 
@@ -272,7 +323,8 @@ export async function fetchGame(league, game, statKeys) {
   const rows = league === 'nba' ? nbaRows(d.boxscore || {}, sideOf) : nflRows(d.boxscore || {}, sideOf, statKeys);
   const score = (ha) => { const c = comp?.competitors.find((x) => x.homeAway === ha); return c ? num(c.score) : null; };
   const part = rows.length ? await fetchParticipation(league, game.id, (comp?.competitors || []).map((c) => ({ id: c.team.id, abbr: c.team.abbreviation }))) : null;
-  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, part, partAt: Date.now(), fetchedAt: Date.now() };
+  const totals = league === 'nfl' ? { ...nflTeamTotals(d.boxscore || {}, sideOf), ttAt: Date.now() } : {};
+  return { id: game.id, date: game.date, type: game.type, week: game.week, home: game.home, away: game.away, hs: score('home') ?? game.hs, as: score('away') ?? game.as, rows, part, partAt: Date.now(), fetchedAt: Date.now(), ...totals };
 }
 
 // ---- slate, rosters, injuries --------------------------------------------

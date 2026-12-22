@@ -15,6 +15,9 @@ export const PART_DAYS = 21;
 /** A usable participation record (same test as espn.mjs partOk; repeated so this file stays pure). */
 const partOk = (part) => Boolean(part && part.v === 2 && part.teams && Object.keys(part.teams).length === 2);
 
+/** Two positive whole numbers, [home, away]. */
+const pairOk = (v) => Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n > 0);
+
 /**
  * Participation (NFL). A box score lists only players who recorded a stat, so a game log built
  * from box scores alone leaves out every game in which a player took the field and did nothing,
@@ -93,6 +96,9 @@ export function buildHistory(leagueKey, { season, teams, games, positions = null
       }
     }
     const out = { id: g.id, d: g.date, t: g.type, h: g.home, a: g.away, hs: g.hs, as: g.as };
+    // NFL team totals, [home, away]: time of possession in seconds (tp) and offensive plays (pl). Left out when unknown.
+    if (nfl && pairOk(g.tp)) out.tp = [g.tp[0], g.tp[1]];
+    if (nfl && pairOk(g.pl)) out.pl = [g.pl[0], g.pl[1]];
     // Recent games carry who played without a stat line (np.z) and who did not play (np.x),
     // so the track record can grade a missing box-score line honestly. Older games do not need it.
     if (part) {
