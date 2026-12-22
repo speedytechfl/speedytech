@@ -359,7 +359,7 @@ function chrome() {
   const mode = $('#mode');
   mode.dataset.tip = 'Simple shows what you need to decide. Detailed shows every number.';
   mode.innerHTML = `<button data-v="1" class="${S.simple ? 'on' : ''}">Simple</button><button data-v="0" class="${S.simple ? '' : 'on'}">Detailed</button>`;
-  mode.onclick = (e) => { const v = e.target.dataset.v; if (!v || (v === '1') === S.simple) return; S.simple = v === '1'; store.set('simple', S.simple); chrome(); S.render?.(); };
+  mode.onclick = (e) => { const v = e.target.closest('[data-v]')?.dataset.v; if (!v || (v === '1') === S.simple) return; S.simple = v === '1'; store.set('simple', S.simple); chrome(); S.render?.(); };
   freshness();
 }
 /** The account control at the right of the header, the footer links and the body classes the plan styles hang on. */
@@ -689,7 +689,7 @@ function playCell(r) {
 }
 
 const popSeg = () => `<div class="seg fill" id="pop" data-tip="Popular shows the league's top offensive players and offensive stats only, ranked by production. No public source publishes betting volume."><button data-v="stars" class="${S.pop === 'stars' ? 'on' : ''}">Popular</button><button data-v="all" class="${S.pop === 'all' ? 'on' : ''}">Everyone</button></div>`;
-function bindPop(view) { $('#pop').onclick = (e) => { const v = e.target.dataset.v; if (v) { S.pop = v; store.set('pop', v); view(); } }; }
+function bindPop(view) { $('#pop').onclick = (e) => { const v = e.target.closest('[data-v]')?.dataset.v; if (v) { S.pop = v; store.set('pop', v); view(); } }; }
 
 // ---------- entry builder (pick'em tray) ----------
 // Saved per league in localStorage: { nfl: { cur: 0, list: [{ name: 'A', legs: [...] }, ...] } }
@@ -929,7 +929,7 @@ function viewDefense(bucketArg) {
     ${gameId !== 'all' || slotOn ? `<span class="count">${plural(teams.length, 'team')} playing ${gameId !== 'all' ? 'in this game' : 'in this window'}. Ranks are still out of all ${allTeams.length}.</span>` : ''}</div>
   ${teams.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky sort ${sortKey === 'team' ? 'sorted asc' : ''}" data-s="team">Team</th><th data-tip="Next opponent on the schedule">Next</th><th class="n">Games</th>${markets.map((m) => `<th class="n sort ${sortKey === m.key ? 'sorted' : ''}" data-s="${m.key}">${mlabel(m)}</th>`).join('')}</tr></thead><tbody>
   ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b></td><td class="muted small">${esc(next.get(t) || '–')}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : allTeams.length ? empty('No Teams In This Window', 'No team has its next game in the window or game you picked. Choose All to see every defense.') : empty('No Games Played Yet', 'This fills in once the season has a few games.')}`;
-  $('#bk').onclick = (e) => { if (e.target.dataset.v) { viewDefense.sort = 'team'; viewDefense(e.target.dataset.v); } };
+  $('#bk').onclick = (e) => { if (e.target.closest('[data-v]')?.dataset.v) { viewDefense.sort = 'team'; viewDefense(e.target.closest('[data-v]')?.dataset.v); } };
   if ($('#dvg')) $('#dvg').onchange = (e) => { viewDefense.game = e.target.value === 'all' ? null : e.target.value; viewDefense(bucket); };
   app.querySelectorAll('th.sort').forEach((el) => { el.onclick = () => { viewDefense.sort = el.dataset.s; viewDefense(bucket); }; });
 }
@@ -986,8 +986,8 @@ function viewInjuries() {
   ${mode === 'games' ? games.map((g) => `<div class="panel inj-game"><div class="inj-head"><span class="inj-match">${logo(g.away)}<b>${esc(g.away)}</b><span class="muted">@</span>${logo(g.home)}<b>${esc(g.home)}</b></span><span class="muted small">${esc(when(g.date))}${g.odds?.details ? ` · ${esc(g.odds.details)}` : ''}${g.odds?.total ? ` · Total ${g.odds.total}` : ''}</span></div><div class="inj-cols">${team(g.away)}${team(g.home)}</div></div>`).join('')
     : (byTeam.size ? `<div class="inj-grid">${[...byTeam.keys()].sort().map((t) => `<div class="panel inj-game">${team(t)}</div>`).join('')}</div>` : empty('No Injuries Listed', S.h.state === 'in-season' ? 'Nothing is on the injury report right now.' : 'Injury reports return with the season.'))}
   ${sourceLine(['inj'])}`;
-  if ($('#im')) $('#im').onclick = (e) => { if (e.target.dataset.v) { viewInjuries.mode = e.target.dataset.v; viewInjuries(); } };
-  if ($('#ioff')) $('#ioff').onclick = (e) => { if (e.target.dataset.v) { viewInjuries.off = e.target.dataset.v === '1'; viewInjuries(); } };
+  if ($('#im')) $('#im').onclick = (e) => { if (e.target.closest('[data-v]')?.dataset.v) { viewInjuries.mode = e.target.closest('[data-v]')?.dataset.v; viewInjuries(); } };
+  if ($('#ioff')) $('#ioff').onclick = (e) => { if (e.target.closest('[data-v]')?.dataset.v) { viewInjuries.off = e.target.closest('[data-v]')?.dataset.v === '1'; viewInjuries(); } };
 }
 
 // ---------- player ----------
@@ -1147,9 +1147,9 @@ ${mates.map((t) => `<button type="button" class="chip tog ${st.without === t.mat
   app.querySelectorAll('[data-lad]').forEach((el) => { el.onclick = set(() => { const k = el.dataset.lad; st.vs = k === 'vs'; st.split = k === 'home' || k === 'away' ? k : 'all'; st.range = /^l\d+$/.test(k) ? Number(k.slice(1)) : 'all'; }); });
   if ($('#fullonly')) $('#fullonly').onclick = set(() => { st.full = !st.full; if (st.full) st.range = 'all'; });
   if ($('#qbonly')) $('#qbonly').onclick = set(() => { st.qb = !st.qb; if (st.qb) st.range = 'all'; });
-  if ($('#addleg')) $('#addleg').onclick = (ev) => { const v = ev.target.dataset.v; if (v) { toggleLeg(rowNow, v); again(); } };
+  if ($('#addleg')) $('#addleg').onclick = (ev) => { const v = ev.target.closest('[data-v]')?.dataset.v; if (v) { toggleLeg(rowNow, v); again(); } };
   app.querySelectorAll('[data-wo]').forEach((el) => { el.onclick = set(() => { st.without = st.without === el.dataset.wo ? null : el.dataset.wo; if (st.without) st.range = 'all'; }); });
-  if ($('#sc')) $('#sc').onclick = (ev) => { if (ev.target.dataset.v) { st.script = ev.target.dataset.v; if (st.script !== 'all') st.range = 'all'; again(); } };
+  if ($('#sc')) $('#sc').onclick = (ev) => { if (ev.target.closest('[data-v]')?.dataset.v) { st.script = ev.target.closest('[data-v]')?.dataset.v; if (st.script !== 'all') st.range = 'all'; again(); } };
 }
 /** What this defense has allowed at his position, game by game. These are other players, not his own games. */
 function oppPanel(rep, p, market, line, owner, lc) {
