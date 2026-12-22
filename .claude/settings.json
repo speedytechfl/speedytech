@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash",
+      "mcp__XCLOUD__search",
+      "mcp__XCLOUD__execute_read",
+      "mcp__XCLOUD__execute_write"
+    ]
+  }
+}

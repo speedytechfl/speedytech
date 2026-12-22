@@ -53,7 +53,7 @@ startTheme(); // Night, Day or Auto: works before any data arrives, in either mo
 
 const S = { meta: null, league: null, view: null, h: null, live: null, render: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'steady', dir: -1, limit: 250, minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), slot: store.get('slot', 'all'), app: store.get('app', 'PrizePicks'), play: store.get('play', 'flex6'), theirs: store.get('theirs', {}) };
 // Ordered by what people check first when they decide. Calculators and How It Works are reference pages.
-const VIEWS = [['props', 'Props Board'], ['pickem', "Pick'em Edge"], ['injuries', 'Injuries'], ['games', 'Games & Odds'], ['defense', 'Defense vs Position'], ['track', 'Track Record']];
+const VIEWS = [['props', 'Props Board'], ['games', 'Games & Odds'], ['injuries', 'Injuries'], ['defense', 'Defense vs Position'], ['pickem', "Pick'em Edge"], ['track', 'Track Record']];
 const MORE = [['tools', 'Calculators'], ['about', 'How It Works']];
 const PHONE = window.matchMedia('(max-width: 700px)');
 // The board's table header pins under the site header, so the stylesheet needs that header's height.
