@@ -1,9 +1,56 @@
 // Small fetch helpers: retries with backoff, a concurrency pool, a disk cache.
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { gunzipSync } from 'node:zlib';
 
 const UA = 'speedy-sports-props/1.0 (personal stats dashboard)';
-export const stats = { requests: 0, bytes: 0, retries: 0 };
+
+// Two ways of asking for the same URL. statsapi.mlb.com answered 406 from a data-centre server while
+// the same request worked elsewhere, so nothing is left to the runtime's defaults any more:
+//   0 "fetch":   Node's fetch with an explicit, conservative header set. (fetch would otherwise send
+//                `accept-language: *`; it always adds `sec-fetch-mode: cors`, which cannot be removed.)
+//   1 "minimal": node:http(s) with only what curl sends: user-agent, accept: */*, accept-encoding: gzip.
+//                No accept-language and no sec-fetch-* headers at all.
+// A 406 makes getJson switch to the other profile at once; the one that works is remembered per host.
+// SSP_HTTP_PROFILE=minimal starts every host on profile 1 (a switch for a server where 0 is refused).
+export const PROFILES = [
+  { name: 'fetch', headers: { 'user-agent': UA, accept: 'application/json, text/plain, */*', 'accept-language': 'en-US,en;q=0.9' } },
+  { name: 'minimal', headers: { 'user-agent': 'Mozilla/5.0 (compatible; speedy-sports-props/1.0)', accept: '*/*', 'accept-encoding': 'gzip' } },
+];
+const hostProfile = new Map(); // host -> index of the profile that last got past a 406
+export const resetProfiles = () => hostProfile.clear();
+
+/** GET without fetch: sends exactly `headers` (plus host/connection), follows redirects, gunzips. */
+function plainGet(url, headers, timeoutMs, hops = 0) {
+  return new Promise((resolve, reject) => {
+    const req = (url.startsWith('https:') ? httpsRequest : httpRequest)(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) }, (res) => {
+      const loc = res.headers.location;
+      if (res.statusCode >= 300 && res.statusCode < 400 && loc && hops < 5) { res.resume(); resolve(plainGet(new URL(loc, url).href, headers, timeoutMs, hops + 1)); return; }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => {
+        try {
+          const raw = Buffer.concat(chunks);
+          const text = (/gzip/i.test(res.headers['content-encoding'] || '') && raw.length ? gunzipSync(raw) : raw).toString('utf8');
+          const h = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) h.set(k, Array.isArray(v) ? v.join(', ') : v);
+          resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, headers: h, text: async () => text });
+        } catch (err) { reject(err); }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+const send = (url, profile, headers, timeoutMs) => (profile === 1
+  ? plainGet(url, { ...PROFILES[1].headers, ...headers }, timeoutMs)
+  : fetch(url, { headers: { ...PROFILES[0].headers, ...headers }, signal: AbortSignal.timeout(timeoutMs) }));
+
+export const stats = { requests: 0, bytes: 0, retries: 0, fallbacks: 0 };
 
 /** Never let a key that travels in a URL reach a log line or a published file. */
 export const redact = (s) => String(s ?? '').replace(/(api_?key|token|secret)=[^&\s"']+/gi, '$1=***');
@@ -17,13 +64,30 @@ export function backoffMs(attempt, retryAfter = null) {
 
 export async function getJson(url, { retries = 4, timeoutMs = 30000, headers = {}, wantHeaders = false } = {}) {
   let lastErr;
+  let host = '';
+  try { host = new URL(url).host; } catch { /* fetch reports a bad URL below */ }
+  let profile = hostProfile.get(host) ?? (process.env.SSP_HTTP_PROFILE === 'minimal' ? 1 : 0);
+  let switched = false;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       stats.requests++;
-      const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeoutMs) });
+      let res = await send(url, profile, headers, timeoutMs);
+      if (res.status === 406 && !switched) { // refused for how we asked: ask once more, differently, right now
+        switched = true;
+        profile = 1 - profile;
+        stats.requests++;
+        stats.fallbacks++;
+        await res.text().catch(() => {});
+        res = await send(url, profile, headers, timeoutMs);
+        if (res.ok) hostProfile.set(host, profile);
+      }
       if (res.status === 404) { const e = new Error(`404 ${redact(url)}`); e.status = 404; throw e; }
       if (res.status === 401 || res.status === 403 || res.status === 422) { const e = new Error(redact(`${res.status} ${url}: ${(await res.text()).slice(0, 200)}`)); e.status = res.status; e.headers = res.headers; throw e; }
-      if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.retryAfter = res.headers.get('retry-after'); throw e; } // 429 and 5xx: retried below
+      if (!res.ok) { // 429, 5xx, and a 406 that both profiles got: retried below
+        const e = new Error(res.status === 406 ? 'HTTP 406 (both header profiles refused; run deploy/probe-mlb.sh on this machine)' : `HTTP ${res.status}`);
+        e.retryAfter = res.headers.get('retry-after');
+        throw e;
+      }
       const text = await res.text();
       stats.bytes += text.length;
       let json;
