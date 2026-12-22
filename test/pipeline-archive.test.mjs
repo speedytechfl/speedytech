@@ -605,28 +605,13 @@ test('the publish folder of this project holds no archive, shadow-model or lab f
   assert.deepEqual(cached, []);
 });
 
-test('workflow: the archive token is an environment secret used in one step; caches, artifacts and the Pages upload exclude the archive', async () => {
+test('workflow: tests only; it holds no secret, publishes nothing and has no pull_request trigger', async () => {
   const yml = await readFile(join(ROOT, '.github', 'workflows', 'update.yml'), 'utf8');
-  assert.doesNotMatch(yml, /^\s*pull_request(_target)?:/m); // never triggered by a pull request (so never from a fork)
-  assert.match(yml, /^\s{4}environment: archive$/m); // the secret is an ENVIRONMENT secret, gated by the environment's branch rule
-  assert.equal(yml.split('secrets.ARCHIVE_TOKEN').length - 1, 1); // handed to exactly one step
-  assert.equal(yml.split('vars.ARCHIVE_REPO').length - 1 >= 1, true);
-  const step = yml.slice(yml.indexOf('- name: Fetch data'), yml.indexOf('- name: Second copy'));
-  assert.match(step, /ARCHIVE_TOKEN: \$\{\{ steps\.ctx\.outputs\.on_default == 'true' && .*secrets\.ARCHIVE_TOKEN \|\| '' \}\}/); // default branch only
-  assert.match(step, /ARCHIVE_DIR: \$\{\{ runner\.temp \}\}\/research-archive/); // outside the checkout
-  assert.doesNotMatch(yml, /echo[^\n]*ARCHIVE_TOKEN/);
-  assert.doesNotMatch(yml, /x-access-token:\$\{?ARCHIVE_TOKEN/);
-  // Every `path:` list of every cache step: only the two public folders.
-  const paths = [...yml.matchAll(/uses: actions\/cache\/(?:restore|save)@[^\n]*\n(?:[^\n]*\n)*?\s+path: \|\n((?:\s{12}\S[^\n]*\n)+)/g)].map((m) => m[1].trim().split(/\s+/));
-  assert.equal(paths.length, 2);
-  for (const list of paths) assert.deepEqual(list, ['.cache', 'site/data']);
-  assert.doesNotMatch(yml, /path:[^\n]*(RUNNER_TEMP|runner\.temp)[^\n]*\n\s+key:/);
-  // The second copy of the archive is an artifact ONLY in a private repository.
-  const copy = yml.slice(yml.indexOf('- name: Second copy'), yml.indexOf('- name: Protect the track record'));
-  assert.match(copy, /if: \$\{\{[^\n]*github\.event\.repository\.private == true/);
-  assert.match(copy, /retention-days: 90/);
-  // The Pages artifact is the site folder and nothing else.
-  assert.match(yml, /uses: actions\/upload-pages-artifact@[^\n]*\n\s+with:\n\s+path: site\n/);
+  assert.doesNotMatch(yml, /^\s*pull_request(_target)?:/m);
+  assert.doesNotMatch(yml, /^\s*schedule:/m); // the data is built on the web server, not here
+  assert.doesNotMatch(yml, /secrets\.|ARCHIVE_|ODDS_API_KEY/);
+  assert.doesNotMatch(yml, /contents: write|pages: write|upload-pages-artifact|upload-artifact|actions\/cache/);
+  assert.doesNotMatch(yml, /git push|site\/data/);
   // The owner's tools refuse to print research data inside a workflow run.
   for (const script of ['archive.mjs', 'lab.mjs']) assert.match(await readFile(join(ROOT, 'scripts', script), 'utf8'), /GITHUB_ACTIONS && !process\.env\.ARCHIVE_ALLOW_CI/);
 });
