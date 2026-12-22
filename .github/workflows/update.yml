@@ -1,65 +1,34 @@
-name: Update data and publish
+name: Tests
 
-# What this does, every run:
-#   1. brings back what earlier runs saved (downloaded games, the track record)
-#   2. downloads fresh data (npm run update)
-#   3. checks the result, and only if it is sound publishes it: the data files go to the
-#      "live" branch (the web server picks them up from there) and, when GitHub Pages is
-#      turned on, the whole site goes to Pages too
-# If anything fails, nothing is published and the site that is already online stays up.
+# Runs the test suites when code changes. Nothing is built or published from here:
+# the data is built on the web server by deploy/update-data.sh and never leaves it.
 
 on:
-  schedule:
-    # Every 10 minutes, off the top of the hour (GitHub delays crowded :00 runs).
-    # GitHub may run these a few minutes late. Free for public repositories.
-    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
-    inputs:
-      refresh_app_lines:
-        description: "Also pull pick'em app lines right now (uses Odds API credits: about 4 per game)"
-        type: boolean
-        default: false
   push:
     branches-ignore: [data, live]
     paths:
       - 'site/**'
       - 'scripts/**'
+      - 'server/**'
       - 'picks/**'
       - 'test/**'
       - 'package.json'
       - 'deploy/**'
       - '.github/workflows/update.yml'
 
-# Nothing is allowed by default; each job below asks for what it needs.
 permissions:
   contents: read
 
-# One run at a time. A run that is waiting is replaced by a newer one; a run in progress is never cut off.
 concurrency:
-  group: update-and-publish
-  cancel-in-progress: false
-
-env:
-  DATA_BRANCH: data # holds the track record between runs; rewritten in place, never merged
-  LIVE_BRANCH: live # holds the checked data files for the web server; rewritten in place, never merged
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    name: Update data
-    # Pushes to side branches do not run this (schedules only ever run on the default branch).
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+  test:
+    name: Test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # The private research archive's token (ARCHIVE_TOKEN) is an ENVIRONMENT secret of the
-    # environment "archive". Restrict that environment to the default branch (Settings >
-    # Environments > archive > Deployment branches: Selected branches) and no other branch,
-    # fork or pull request can ever read the token. This workflow has no pull_request trigger.
-    environment: archive
-    permissions:
-      contents: write # save the track record to the data branch
-      pages: read # look up the site address
-    outputs:
-      publish: ${{ steps.gate.outputs.publish }}
+    timeout-minutes: 15
     steps:
       - name: Check out the code
         uses: actions/checkout@v6
@@ -69,220 +38,8 @@ jobs:
         with:
           node-version: 22
 
-      # Finished games never change, so they are kept between runs. Losing this cache is
-      # harmless: the next run downloads the season again (a few minutes).
-      - name: Bring back downloaded games
-        id: cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            .cache
-            site/data
-          key: ssp-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ssp-v1-
-
-      - name: Find the default branch and the site address
-        id: ctx
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_DEFAULT: ${{ github.event.repository.default_branch }}
-        run: |
-          default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch 2>/dev/null || true)"
-          [ -n "$default" ] || default="$EVENT_DEFAULT"
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$GITHUB_REF_NAME" = "$default" ]; then on_default=true; else on_default=false; fi
-          echo "on_default=$on_default" >> "$GITHUB_OUTPUT"
-
-          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          fallback="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
-          pages="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '[.html_url, .build_type] | @tsv' 2>/dev/null || true)"
-          url="$(printf '%s' "$pages" | cut -f1)"
-          type="$(printf '%s' "$pages" | cut -f2)"
-          if [ -z "$url" ]; then pages_state=off; url="$fallback"
-          elif [ "$type" != "workflow" ]; then pages_state=wrong-source
-          else pages_state=on; fi
-          echo "pages=$pages_state" >> "$GITHUB_OUTPUT"
-          echo "site_url=${url%/}" >> "$GITHUB_OUTPUT"
-          echo "default branch: $default (this run on it: $on_default); pages: $pages_state; site: ${url%/}"
-
-      # The track record lives on its own branch so that it survives a lost cache.
-      # "The branch is not there" and "GitHub could not be reached" are different things: after a
-      # failed fetch the branch is NOT rewritten later in this run, so nothing on it can be lost.
-      - name: Fetch the saved track record
-        id: saved
-        run: |
-          mkdir -p "$RUNNER_TEMP/state"
-          rc=0; git ls-remote --exit-code --heads origin "$DATA_BRANCH" >/dev/null 2>&1 || rc=$?
-          if [ "$rc" = "2" ]; then
-            echo "no $DATA_BRANCH branch yet (first run)"; echo "state=new" >> "$GITHUB_OUTPUT"
-          elif [ "$rc" = "0" ] && git fetch --quiet --depth 1 origin "+refs/heads/$DATA_BRANCH:refs/remotes/origin/$DATA_BRANCH" \
-               && git archive "origin/$DATA_BRANCH" | tar -x -C "$RUNNER_TEMP/state"; then
-            echo "data branch found:"; ls -la "$RUNNER_TEMP/state"; echo "state=found" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Could not read the '$DATA_BRANCH' branch this run. It will be left untouched; the cache and the live copy are used instead."
-            echo "state=failed" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Restore state (track record, last good files)
-        id: restore
-        env:
-          SITE_URL: ${{ steps.ctx.outputs.site_url }}
-        run: node scripts/state.mjs restore --branch-dir "$RUNNER_TEMP/state" --site-url "$SITE_URL" --backup "$RUNNER_TEMP/track-backup.json"
-
-      - name: Test
+      - name: Front end and data pipeline tests
         run: npm test
 
-      # A league whose source is down keeps its previous files. The step fails only if every league failed.
-      - name: Fetch data
-        id: update
-        run: npm run update
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-          ODDS_API_FORCE: ${{ inputs.refresh_app_lines == true && '1' || '' }}
-          # Private research archive: off unless BOTH the variable and the secret exist, and only on the
-          # default branch. Its working copy lives under the runner's temp folder: never in .cache or site/,
-          # so it is in no cache, no Pages artifact and no public branch. Only counts are ever logged.
-          ARCHIVE_REPO: ${{ steps.ctx.outputs.on_default == 'true' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && vars.ARCHIVE_REPO || '' }}
-          ARCHIVE_TOKEN: ${{ steps.ctx.outputs.on_default == 'true' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && secrets.ARCHIVE_TOKEN || '' }}
-          ARCHIVE_DIR: ${{ runner.temp }}/research-archive
-
-      # A second, independent copy of the month's archive files, kept 90 days (the longest allowed).
-      # ONLY when this workflow runs in a PRIVATE repository: artifacts of a public repository can be
-      # downloaded by anyone signed in to GitHub, so in the public repository this step never runs.
-      - name: Second copy of the research archive (private repositories only)
-        if: ${{ !cancelled() && github.event.repository.private == true && vars.ARCHIVE_REPO != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: research-archive-${{ github.run_id }}
-          path: ${{ runner.temp }}/research-archive/archive
-          retention-days: 90
-          if-no-files-found: ignore
-
-      - name: Protect the track record
-        id: guard
-        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
-        run: node scripts/state.mjs guard --backup "$RUNNER_TEMP/track-backup.json"
-
-      - name: Save the track record to the data branch
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' && steps.ctx.outputs.on_default == 'true' && steps.saved.outputs.state != 'failed' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/state.mjs export --branch-dir "$RUNNER_TEMP/state" | tee "$RUNNER_TEMP/export.log"
-          if ! grep -q 'changed=true' "$RUNNER_TEMP/export.log"; then echo "nothing new to save"; exit 0; fi
-          cd "$RUNNER_TEMP/state"
-          rm -rf .git
-          git init --quiet --initial-branch "$DATA_BRANCH"
-          git add -A
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit --quiet -m "Saved state $(date -u +%Y-%m-%dT%H:%MZ)"
-          if git push --quiet --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$DATA_BRANCH"; then
-            echo "saved to the $DATA_BRANCH branch"
-          else
-            echo "::warning::Could not save the track record to the '$DATA_BRANCH' branch. It is still kept in the cache and on the published site. If this repeats, check Settings > Branches for a rule blocking the '$DATA_BRANCH' branch."
-            exit 1
-          fi
-
-      - name: Cache key
-        id: key
-        if: ${{ !cancelled() }}
-        run: echo "key=ssp-v1-$(date -u +%Y%m%d)-$(find .cache -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
-
-      - name: Keep downloaded games for next time
-        if: ${{ !cancelled() && steps.key.outputs.key != '' && steps.cache.outputs.cache-matched-key != steps.key.outputs.key }}
-        uses: actions/cache/save@v5
-        continue-on-error: true
-        with:
-          path: |
-            .cache
-            site/data
-          key: ${{ steps.key.outputs.key }}
-
-      # The last line of defence: an empty, broken or oversized site, or one with a key in it, is never published.
-      - name: Check the site before publishing
-        run: node scripts/verify.mjs
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-
-      # The web server (deploy/fetch-data.sh, run there every few minutes) downloads this branch.
-      # Only files that passed the check above ever reach it. One commit, replaced each run.
-      - name: Publish the data files for the web server
-        id: live
-        if: steps.ctx.outputs.on_default == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          out="$RUNNER_TEMP/live"; rm -rf "$out"; mkdir -p "$out/data"
-          cp site/data/*.json "$out/data/"
-          printf '%s\n' "Checked data files for the Speedy Sports Props web server." "Rewritten by the updater every run. Do not edit, merge or build on this branch." > "$out/README.md"
-          cd "$out"
-          git init --quiet --initial-branch "$LIVE_BRANCH"
-          git add -A
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit --quiet -m "Data $(date -u +%Y-%m-%dT%H:%MZ)"
-          if git push --quiet --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$LIVE_BRANCH"; then
-            echo "published $(ls data | wc -l | tr -d ' ') files to the $LIVE_BRANCH branch"
-          else
-            echo "::warning::Could not publish the data files to the '$LIVE_BRANCH' branch, so the web server keeps showing the previous data. If this repeats, check Settings > Branches for a rule blocking the '$LIVE_BRANCH' branch."
-            exit 1
-          fi
-
-      - name: Decide whether to publish
-        id: gate
-        run: |
-          if [ "${{ steps.ctx.outputs.on_default }}" = "true" ] && [ "${{ steps.ctx.outputs.pages }}" = "on" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Package the site
-        if: steps.gate.outputs.publish == 'true'
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
-      - name: Summary
-        if: ${{ !cancelled() }}
-        env:
-          SITE_URL: ${{ steps.ctx.outputs.site_url }}
-        run: |
-          {
-            echo "### Update data and publish"
-            echo ""
-            echo "- Site: $SITE_URL"
-            echo "- GitHub Pages: ${{ steps.ctx.outputs.pages }}"
-            echo "- Data files for the web server: ${{ steps.live.outcome || 'skipped' }}"
-            echo "- Publishing this run: ${{ steps.gate.outputs.publish || 'false' }}"
-            echo "- Track record at start: ${{ steps.restore.outputs.ledger_total }} picks (from ${{ steps.restore.outputs.ledger_source }})"
-            node -e 'try{const m=require("./site/data/meta.json");for(const [k,v] of Object.entries(m.leagues||{}))console.log(`- ${k.toUpperCase()}: ${v.ok?"updated":"FAILED, showing data from "+(v.updatedAt||"an earlier run")+" ("+v.error+")"} — ${v.games} games, ${v.propLines} lines`)}catch(e){console.log("- no data summary: "+e.message)}'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Say so if GitHub Pages is not turned on
-        if: steps.ctx.outputs.on_default == 'true' && steps.ctx.outputs.pages != 'on'
-        run: |
-          if [ "${{ steps.ctx.outputs.pages }}" = "off" ]; then
-            echo "::warning::The data was updated but the site was NOT published: GitHub Pages is not turned on. Go to Settings > Pages and set Source to 'GitHub Actions', then run this workflow again. (README.md has the steps.)"
-          else
-            echo "::warning::The data was updated but the site was NOT published: GitHub Pages is set to 'Deploy from a branch'. Go to Settings > Pages and change Source to 'GitHub Actions', then run this workflow again."
-          fi
-          # A warning, not a failure: a red run every ten minutes would bury the owner in emails.
-          exit 0
-
-  deploy:
-    name: Publish to GitHub Pages
-    needs: build
-    if: needs.build.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write # publish the site
-      id-token: write # prove to Pages that this workflow built it
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - name: Publish
-        id: deploy
-        uses: actions/deploy-pages@v5
+      - name: Account, payment and data gate tests
+        run: npm run test:php

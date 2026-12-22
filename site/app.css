@@ -687,3 +687,6 @@ body.tier-free .col-entry, body.tier-free .pcard button.add, body.tier-free .ent
   .hm-head h2 { font-size: var(--fs-xl); flex-basis: 100%; } .hm-head > .link, .hm-head > .small { margin-left: 0; }
   .hm-price { padding: var(--s4); } .hm-price .cta-row { margin-left: 0; width: 100%; } .hm-price ul { grid-template-columns: 1fr 1fr; gap: var(--s1) var(--s3); } .hm-amount b { font-size: 44px; }
 }
+
+/* Team logos on the Games cards: a fixed box, whatever size the image file is. */
+.game .team img { width: 24px; height: 24px; object-fit: contain; flex: none; }
