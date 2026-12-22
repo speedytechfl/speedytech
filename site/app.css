@@ -398,3 +398,64 @@ body:not(.simple) .simple-only { display: none !important; }
 @media (display-mode: standalone) { .tray { padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px); } }
 body.has-tray .foot-in { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
 .top { padding-top: env(safe-area-inset-top, 0px); }
+
+/* ---------- accounts and plans (only with the accounts backend) ---------- */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; padding: 0 var(--s4); font: 700 var(--fs-lg)/1 var(--display); letter-spacing: .05em; transition: background-color .15s, border-color .15s; }
+.btn.primary:hover:not(:disabled) { background: #ff1d15; border-color: #ff1d15; }
+.btn.primary:disabled { background: var(--panel2); border-color: var(--line); color: var(--faint); }
+a.btn { justify-content: center; }
+.acct { display: flex; align-items: center; gap: var(--s3); flex: none; } .acct[hidden] { display: none; }
+.acct-in { display: inline-flex; align-items: center; height: var(--ctl); padding: 0 2px; font: 600 var(--fs-lg)/1 var(--display); letter-spacing: .05em; color: var(--muted); white-space: nowrap; transition: color .15s; }
+.acct-in:hover { color: var(--text); }
+.plan { display: inline-flex; align-items: center; gap: var(--s2); height: var(--ctl); padding: 0 var(--s3) 0 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md); font: 600 var(--fs-lg)/1 var(--display); letter-spacing: .04em; white-space: nowrap; transition: border-color .15s; }
+.plan:hover, .plan.on { border-color: var(--text); }
+.plan svg { width: 14px; height: 14px; flex: none; fill: var(--faint); }
+.plan.t-premium svg, .plan.t-trial svg { fill: var(--accent); }
+.plan.t-free { color: var(--muted); } .plan.t-warn { color: var(--caution); } .plan.t-warn svg { fill: var(--caution); }
+.lk { display: inline-block; width: 10px; height: 12px; flex: none; color: var(--faint); vertical-align: -1px; }
+.views a .lk { margin-left: 7px; } .views a.on .lk { color: var(--muted); }
+.slotbar.locked .seg button .lk { margin-left: 6px; width: 9px; height: 11px; color: #5c5c5c; }
+.freebar { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s3); padding: 6px 6px 6px var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-md); }
+.fb-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); color: var(--muted); }
+.fb-text b { color: var(--text); font: 600 var(--fs-lg)/1.3 var(--display); letter-spacing: .04em; }
+.fb-text > span:not(.fb-locked) { color: var(--text); }
+.fb-locked { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lockline { display: flex; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s3); padding: var(--s2) var(--s3) var(--s2) var(--s4); border: 1px dashed #3a3a3a; border-radius: var(--r-md); color: var(--muted); transition: border-color .15s; }
+.lockline:hover { border-color: #666; }
+.lockline b { color: var(--text); font: 600 var(--fs-lg)/1.3 var(--display); letter-spacing: .03em; white-space: nowrap; }
+.lockline > span:not(.go) { flex: 1; min-width: 0; font-size: var(--fs-sm); }
+.lockline .go, .lock-tag { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.lock-tag .lk { color: var(--accent); }
+.lockscreen { max-width: 720px; padding: var(--s5); background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: var(--r-lg); }
+.lockscreen h1 { margin-top: var(--s2); } .lockscreen .sub { margin-bottom: var(--s3); }
+.lock-points { list-style: none; margin: 0 0 var(--s4); padding: 0; } .lock-points li { position: relative; padding: 6px 0 6px 20px; border-top: 1px solid var(--line); color: #d4d4d4; }
+.lock-points li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 7px; height: 7px; background: var(--accent); transform: skewX(-18deg); }
+.cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.lockpanel { margin: 0 0 var(--s3); padding: var(--s3) var(--s4) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--r-md); }
+.lp-head { display: flex; align-items: center; gap: var(--s2); } .lp-head b { font: 700 var(--fs-xl)/1.2 var(--display); letter-spacing: .015em; } .lp-head .lk { color: var(--accent); width: 12px; height: 14px; }
+.lockpanel p { margin: var(--s1) 0 var(--s3); color: var(--muted); max-width: 86ch; } .lockpanel p.note { margin: var(--s2) 0 0; }
+.lockcard h2 { display: flex; align-items: center; gap: var(--s2); } .lockcard h2 .lk { color: var(--accent); width: 12px; height: 14px; } .lockcard p { margin: 0 0 var(--s2); }
+.lockmore { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); } .lockmore:hover { color: var(--text); }
+/* My Entries is part of Premium: a free visitor has no tray, so no add buttons either. */
+body.tier-free .tray, body.has-acct .tray[hidden] { display: none; }
+body.tier-free .col-entry, body.tier-free .pcard button.add, body.tier-free .entry-add { display: none; }
+.foot-links { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: var(--s3) 0 !important; } .foot-links[hidden] { display: none; }
+/* The account control needs room: the status line goes first, then the search box moves to its own row. */
+@media (max-width: 1400px) { body.acct-out .fresh { display: none; } }
+@media (max-width: 1300px) { body.has-acct .fresh { display: none; } }
+@media (max-width: 1180px) {
+  body.has-acct .top-row { flex-wrap: wrap; row-gap: var(--s3); }
+  body.has-acct .leagues { margin-bottom: 0; }
+  body.has-acct .acct { margin-left: auto; }
+  body.has-acct .search { order: 5; flex: 1 1 200px; max-width: none; margin-left: 0; }
+  body.has-acct .seg.mode { order: 6; }
+}
+@media (max-width: 700px) {
+  body.has-acct .brand { margin-right: 0; }
+  body.has-acct .acct { gap: var(--s2); } .acct .btn.primary { padding: 0 var(--s3); } .acct-in, .plan { font-size: var(--fs-md); }
+  body.has-acct .leagues { order: 3; margin: 0; } body.has-acct .seg.mode { order: 4; margin-left: auto; } body.has-acct .search { order: 5; flex: 1 1 100%; }
+  .freebar { flex-wrap: wrap; padding: var(--s2) var(--s3); } .freebar .btn { width: 100%; }
+  .lockline > span:not(.go) { display: none; } .lockline .go { margin-left: auto; }
+  .lockscreen { padding: var(--s4); } .cta-row .btn { flex: 1 1 auto; }
+}

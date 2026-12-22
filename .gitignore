@@ -5,3 +5,5 @@ site/data/
 .live-sha
 site/data.next/
 site/data.prev/
+private/
+.live-lock

@@ -4,17 +4,27 @@ import { hitRate, currentStreak, mean, median, devigTwoWay, wilsonInterval, sizi
 
 const cache = { history: {}, live: {} };
 
-async function getJson(path, bust) {
-  const res = await fetch(bust ? `${path}?t=${Date.now()}` : path, { cache: bust ? 'no-store' : 'default' });
+// Where the data files come from. Static mode reads data/<name>.json. With the accounts backend
+// the same files come from api/data.php, which sends each visitor what their plan includes.
+let backend = false;
+export function useBackend(on) { backend = Boolean(on); }
+export const dataUrl = (name) => (backend ? `api/data.php?f=${name}` : `data/${name}.json`);
+/** Forget loaded live files, so the next load asks the server again (the plan changed). */
+export function dropLive() { cache.live = {}; }
+
+async function getJson(name, bust) {
+  const path = dataUrl(name);
+  const res = await fetch(bust ? `${path}${path.includes('?') ? '&' : '?'}t=${Date.now()}` : path, { cache: bust ? 'no-store' : 'default', credentials: 'same-origin' });
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
 }
 
-export const loadMeta = () => getJson('data/meta.json', true);
+export const loadMeta = () => getJson('meta', true);
+export const loadTrack = () => getJson('track', true);
 
 export async function loadHistory(league, force = false) {
   if (cache.history[league] && !force) return cache.history[league];
-  const h = await getJson(`data/${league}.json`, true);
+  const h = await getJson(league, true);
   const cfg = LEAGUES[league];
   h.cfg = cfg;
   h.marketByKey = Object.fromEntries(cfg.markets.map((m) => [m.key, m]));
@@ -31,7 +41,7 @@ export async function loadHistory(league, force = false) {
 
 export async function loadLive(league, force = false) {
   if (cache.live[league] && !force) return cache.live[league];
-  const v = await getJson(`data/${league}-live.json`, true);
+  const v = await getJson(`${league}-live`, true);
   v.gameById = new Map(v.slate.map((g) => [g.id, g]));
   v.injuryById = new Map(v.injuries.filter((i) => i.id).map((i) => [i.id, i]));
   v.linesByPlayer = new Map();

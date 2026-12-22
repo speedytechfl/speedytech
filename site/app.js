@@ -4,6 +4,9 @@ import { renderTrack, PLAYS, breakEven } from './views/track.js';
 import * as D from './lib/data.js';
 import { addLeg, entryProblems, correlationNotes, exportEntries, entriesMarkdown, ENTRY_SIZE } from './lib/entry.js';
 import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, mean } from './lib/edge.js';
+import * as A from './lib/account.js';
+import { renderAccount, renderPricing, renderReset } from './views/account.js';
+import { renderTerms, renderPrivacy } from './views/legal.js';
 
 // Stake suggestions stay off until the track record has enough graded picks to back them.
 // With this off the site shows a neutral price check instead of units, everywhere.
@@ -47,17 +50,60 @@ const VIEWS = [['props', 'Props Board'], ['pickem', "Pick'em Edge"], ['injuries'
 const MORE = [['tools', 'Calculators'], ['about', 'How It Works']];
 const PHONE = window.matchMedia('(max-width: 700px)');
 
+// ---------- plans ----------
+// Only with the accounts backend, and only for visitors who are not premium. In static mode
+// isFree() is always false, so nothing below locks anything. The server withholds the premium
+// lines; these helpers decide what a free visitor is shown in their place.
+const LOCK = '<svg class="lk" viewBox="0 0 12 14" aria-hidden="true"><path d="M3.4 6.2V4.1a2.6 2.6 0 0 1 5.2 0v2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="1.4" y="6" width="9.2" height="7" rx="1.6" fill="currentColor"/></svg>';
+const PREMIUM_VIEWS = new Set(['pickem', 'defense']);
+const isFree = () => A.isFree();
+/** Slate games whose lines a free visitor does not get. Worked out once per live file. */
+function lockedIds() {
+  if (!isFree() || !S.live) return NONE;
+  if (S.live._locked?.[0] !== S.live.access) S.live._locked = [S.live.access, A.lockedGames(S.live)];
+  return S.live._locked[1];
+}
+const NONE = new Set();
+const gameLocked = (g) => Boolean(g) && lockedIds().has(String(g.id));
+/** The call to action for a visitor who is not premium, and the line under it. */
+function ctaRow() {
+  const c = A.cta(A.me()), out = !A.user();
+  return `<div class="cta-row"><a class="btn primary" href="${c.href}">${c.kind === 'upgrade' ? 'Upgrade to Premium' : c.label}</a>${out ? '<a class="btn" href="#/account?tab=signin">Sign In</a>' : ''}<a class="link small" href="#/pricing">Compare Free and Premium</a></div>`;
+}
+function ctaNote() {
+  const pl = A.plan() || {}, c = A.cta(A.me());
+  return c.kind === 'trial' ? `${plural(pl.trialDays, 'day')} of Premium, free. No card needed.` : c.kind === 'join' ? 'An account is free. No card needed.' : `Premium is ${esc(pl.priceLabel || '')} a ${esc(pl.interval || 'month')}. Cancel any time. Have a promo code? Enter it on your account page.`;
+}
+/** A whole page that belongs to Premium: what it does, and how to get it. */
+function lockScreen(title, what, points) {
+  app.innerHTML = `${stateBanner()}<div class="lockscreen"><span class="lock-tag">${LOCK}Premium</span><h1>${title}</h1><p class="sub">${what}</p><ul class="lock-points">${points.map((x) => `<li>${x}</li>`).join('')}</ul>${ctaRow()}<p class="note">${ctaNote()}</p></div>`;
+}
+/** A locked block inside a page that is otherwise free. */
+const lockPanel = (title, text) => `<div class="lockpanel"><div class="lp-head">${LOCK}<b>${title}</b></div><p>${text}</p>${ctaRow()}<p class="note">${ctaNote()}</p></div>`;
+/** Slim strip above the board for free visitors: the free game, how many are locked, one button. */
+function freeBar() {
+  if (!isFree() || !S.live) return '';
+  const lockedN = lockedIds().size, free = A.freeGames(S.live), now = Date.now();
+  if (!lockedN && !free.length) return '';
+  const name = (g) => `${esc(g.away)} @ ${esc(g.home)}`;
+  const open = free.filter((g) => g.state === 'pre' && Date.parse(g.date) > now);
+  const lead = open.length ? `<b>${open.length > 1 ? 'Free Games' : 'Free Game'}</b><span>${open.slice(0, 3).map((g) => `${name(g)} · ${esc(when(g.date))}`).join(', ')}</span>` : free.length ? `<b>Free Game Has Started</b><span>${name(free[0])}</span>` : '<b>No Free Game Right Now</b>';
+  const c = A.cta(A.me());
+  return `<div class="freebar"><div class="fb-text">${lead}${lockedN ? `<span class="fb-locked">${LOCK}${plural(lockedN, 'other game')} locked</span>` : ''}</div><a class="btn primary" href="${c.href}">${c.label}</a></div>`;
+}
+
 // ---------- game-time filter (Eastern time, the way slates are named) ----------
 const etHour = (iso) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(iso)));
 const slotOf = (iso) => { const h = etHour(iso); return h < 15 ? 'early' : h < 19 ? 'late' : 'night'; };
 const SLOTS = [['early', '1 PM', 'Early', 'Starts before 3 PM Eastern'], ['late', '4 PM', 'Afternoon', 'Starts 3 PM to 7 PM Eastern'], ['night', 'Night', 'Night', 'Starts 7 PM Eastern or later']];
 const slotCounts = () => (S.live?.slate || []).filter((g) => g.state !== 'post').reduce((m, g) => { m[slotOf(g.date)]++; return m; }, { early: 0, late: 0, night: 0 });
-const slotNow = () => (S.slot !== 'all' && slotCounts()[S.slot] ? S.slot : 'all');
+const slotNow = () => (!isFree() && S.slot !== 'all' && slotCounts()[S.slot] ? S.slot : 'all');
 const inSlot = (g) => { const s = slotNow(); return s === 'all' || (!!g && slotOf(g.date) === s); };
 function slotBar() {
   const c = slotCounts(), total = c.early + c.late + c.night, now = slotNow();
   if (!total) return '';
-  return `<div class="slotbar"><span class="lbl">Game Time</span><span class="seg">${[['all', 'All', 'All', 'Every game', total], ...SLOTS.map((x) => [...x, c[x[0]]])].map(([k, nfl, other, tip, n]) => `<button data-slot="${k}" class="${now === k ? 'on' : ''}" ${n ? '' : 'disabled'} data-tip="${tip}">${S.league === 'nfl' ? nfl : other}<span class="n">${n}</span></button>`).join('')}</span></div>`;
+  const free = isFree();
+  return `<div class="slotbar${free ? ' locked' : ''}"><span class="lbl">Game Time</span><span class="seg">${[['all', 'All', 'All', 'Every game', total], ...SLOTS.map((x) => [...x, c[x[0]]])].map(([k, nfl, other, tip, n]) => `<button data-slot="${k}" class="${now === k ? 'on' : ''}" ${n && !(free && k !== 'all') ? '' : 'disabled'} data-tip="${free && k !== 'all' ? 'Game-window filters are part of Premium' : tip}">${S.league === 'nfl' ? nfl : other}<span class="n">${n}</span>${free && k !== 'all' ? LOCK : ''}</button>`).join('')}</span></div>`;
 }
 document.addEventListener('click', (e) => { const b = e.target.closest?.('button[data-slot]'); if (!b || b.disabled) return; S.slot = b.dataset.slot; store.set('slot', S.slot); S.render?.(); });
 
@@ -160,15 +206,67 @@ function backTarget() { return S.backTo && S.backTo.startsWith(`#/${S.league}/`)
 function backLabel() { const v = backTarget().split('/')[2] || 'props'; return VIEWS.find((x) => x[0] === v)?.[1] || 'Props Board'; }
 function goBack() { const to = backTarget(); S.restore = to; location.hash = to; }
 
+// ---------- account pages (backend mode only) ----------
+// fresh: this draw is a visit (the address changed), not a redraw of the page that is already open.
+const pageCtx = (fresh = false) => ({ esc, T, plural, LOCK, fresh, query: S.query, parts: S.parts || [], rerender: () => S.render?.() });
+async function viewAdmin() {
+  if (!A.user()?.admin) { app.innerHTML = empty('Admin Only', 'Sign in with the owner account to open this page.'); return; }
+  if (app.querySelector('.adm')) return; // already open: a session refresh must not wipe a half-filled form
+  app.innerHTML = SKELETON;
+  let mod = null;
+  try { mod = await import('./views/admin.js'); } catch { /* shown below */ }
+  if (S.view !== 'admin') return;
+  if (!mod) { app.innerHTML = empty('Admin Did Not Load', 'Check your connection and reload the page.'); return; }
+  mod.renderAdmin(app, pageCtx());
+}
+const PAGES = {
+  account: ['Account', (fresh) => renderAccount(app, pageCtx(fresh === true))], pricing: ['Pricing', () => renderPricing(app, pageCtx())], reset: ['Reset Password', () => renderReset(app, pageCtx())],
+  admin: ['Admin', viewAdmin], terms: ['Terms', () => renderTerms(app, pageCtx())], privacy: ['Privacy', () => renderPrivacy(app, pageCtx())],
+};
+function swClearData() { try { navigator.serviceWorker?.controller?.postMessage({ type: 'clear-data' }); } catch { /* no worker */ } }
+/** The session changed: signed in or out, a code redeemed, a subscription started, a trial run out. */
+A.subscribe(async (ev) => {
+  if (!S.meta) return; // still starting up; the first render reads the session itself
+  chrome(); renderTray();
+  if (!S.league) S.render?.(); // account pages redraw at once
+  if (!ev.tierChanged) return;
+  // The server sends different files to each plan, so the ones in memory (and the offline copy) are the wrong ones now.
+  D.dropLive(); swClearData();
+  if (S.h) {
+    const lg = S.h.league;
+    // route() waits for this, so a page opened in the meantime is drawn once, from the right file.
+    const swap = S.swap = D.loadLive(lg, true).then((live) => {
+      if (S.h?.league !== lg) return;
+      S.live = live;
+      // A different set of games and lines: the game filter and the Sportsbook / All Players choice start over.
+      Object.assign(S.board, { game: 'all', source: D.bookRows(S.h, live).length ? 'book' : 'ref' });
+    }, () => { /* the next load will ask again */ });
+    await swap;
+    if (S.swap === swap) S.swap = null;
+  }
+  if (S.league) { S.render?.(); renderTray(); }
+});
+
 async function route() {
   // Remember where you were on the page you are leaving, so Back can put you there again.
   if (S.hashNow && !/\/player\//.test(S.hashNow)) { (S.scrolls ||= {})[S.hashNow] = scrollY; if (/\/player\//.test(location.hash)) S.backTo = S.hashNow; }
   const cameFromPlayer = /\/player\//.test(S.hashNow || '');
   S.hashNow = location.hash;
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const parts = path.split('/').filter(Boolean);
+  S.query = new URLSearchParams(query);
+  // Which mode is this? Asked once, before the first data file, because the answer decides where data comes from.
+  if (!A.isReady()) { await A.init(); D.useBackend(A.isBackend()); }
   if (!S.meta) S.meta = await D.loadMeta().catch(() => null);
+  // No data on the no-backend path. On a slow connection the session check may simply have timed out: ask once more, patiently.
+  if (!S.meta && !A.isBackend() && !S.probed) { S.probed = true; if (await A.init({ timeout: 20000, again: true })) { D.useBackend(true); S.meta = await D.loadMeta().catch(() => null); } }
   if (!S.meta) { app.innerHTML = empty('No Data Yet', 'The first update has not finished. Reload in a few minutes.'); return; }
   if (['tools', 'about'].includes(parts[0])) { S.league = null; S.view = parts[0]; S.render = parts[0] === 'tools' ? viewTools : viewAbout; chrome(); window.scrollTo(0, 0); S.render(); setTitle(MORE.find((x) => x[0] === S.view)[1]); renderTray(); return; }
+  if (PAGES[parts[0]]) {
+    // Account pages exist only with the backend. Without it they do not, and the link lands on the board.
+    if (!A.isBackend()) { location.replace('#/'); return; }
+    S.league = null; S.view = parts[0]; S.parts = parts; S.render = PAGES[parts[0]][1]; chrome(); window.scrollTo(0, 0); S.render(true); setTitle(PAGES[parts[0]][0]); renderTray(); return;
+  }
   let league = LEAGUE_KEYS.includes(parts[0]) ? parts[0] : null;
   if (!league) {
     const saved = store.get('league', null);
@@ -182,11 +280,14 @@ async function route() {
   const changed = league !== S.h?.league;
   S.league = league; S.view = parts[1] || 'props';
   chrome();
+  if (S.swap) { app.innerHTML = SKELETON; const here = location.hash; await S.swap; if (location.hash !== here) return; } // the plan just changed: its data is on the way
   if (changed || !S.h) {
     app.innerHTML = SKELETON;
     try { [S.h, S.live] = await Promise.all([D.loadHistory(league), D.loadLive(league)]); }
     catch (e) { app.innerHTML = empty(`${esc(LEAGUES[league].name)} Data Is Not Available Yet`, esc(e.message)); return; }
     if (S.league !== league) return;
+    // The file says which plan it was cut for. If that is not the plan this page thinks it has (a trial ran out), ask again.
+    if (A.isBackend() && S.live.access?.tier && S.live.access.tier !== A.access()?.tier) A.refresh().catch(() => {});
     Object.assign(S.board, { market: 'all', game: 'all', q: '', side: 'all', minG: 0, strong: false, healthy: false, limit: 250, source: D.bookRows(S.h, S.live).length ? 'book' : 'ref' });
     freshness();
   }
@@ -223,13 +324,30 @@ function chrome() {
   }).join('');
   document.body.classList.toggle('simple', S.simple);
   const nav = $('#viewTabs');
-  nav.innerHTML = `<div class="views-in">${VIEWS.map(([k, label]) => `<a href="#/${lg}/${k}" class="${S.league && S.view === k ? 'on' : ''}">${label}</a>`).join('')}<span class="gap"></span>${MORE.map(([k, label]) => `<a href="#/${k}" class="sec ${S.view === k ? 'on' : ''}">${label}</a>`).join('')}</div>`;
+  const free = isFree(), more = A.isBackend() && !A.hasSubscription(A.me()) && !A.user()?.admin ? [...MORE, ['pricing', 'Pricing']] : MORE;
+  nav.innerHTML = `<div class="views-in">${VIEWS.map(([k, label]) => `<a href="#/${lg}/${k}" class="${S.league && S.view === k ? 'on' : ''}">${label}${free && PREMIUM_VIEWS.has(k) ? `${LOCK}<span class="sr"> (Premium)</span>` : ''}</a>`).join('')}<span class="gap"></span>${more.map(([k, label]) => `<a href="#/${k}" class="sec ${S.view === k ? 'on' : ''}">${label}</a>`).join('')}</div>`;
+  accountControl();
   const on = $('a.on', nav); if (on) nav.scrollLeft = on.offsetLeft + on.offsetWidth > nav.clientWidth - 48 ? on.offsetLeft - 16 : 0;
   const mode = $('#mode');
   mode.dataset.tip = 'Simple shows what you need to decide. Detailed shows every number.';
   mode.innerHTML = `<button data-v="1" class="${S.simple ? 'on' : ''}">Simple</button><button data-v="0" class="${S.simple ? '' : 'on'}">Detailed</button>`;
   mode.onclick = (e) => { const v = e.target.dataset.v; if (!v || (v === '1') === S.simple) return; S.simple = v === '1'; store.set('simple', S.simple); chrome(); S.render?.(); };
   freshness();
+}
+/** The account control at the right of the header, the footer links and the body classes the plan styles hang on. */
+const PERSON = '<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="4.2" r="2.7"/><path d="M1.6 13.2a5.4 5.4 0 0 1 10.8 0z"/></svg>';
+function accountControl() {
+  const el = $('#acct'), on = A.isBackend(), u = A.user();
+  document.body.classList.toggle('has-acct', on);
+  document.body.classList.toggle('acct-out', on && !u);
+  document.body.classList.toggle('tier-free', isFree());
+  if ($('#footLinks')) $('#footLinks').hidden = !on;
+  if (!el) return;
+  el.hidden = !on;
+  if (!on) { el.innerHTML = ''; return; }
+  if (!u) { const c = A.cta(A.me()); el.innerHTML = `<a class="acct-in" href="#/account?tab=signin">Sign In</a><a class="btn primary" href="${c.href}">${c.kind === 'trial' ? '<span class="wide">Start&nbsp;</span>Free Trial' : c.label}</a>`; return; }
+  const b = A.planBadge(A.me());
+  el.innerHTML = `<a class="plan t-${b.tone} ${S.view === 'account' ? 'on' : ''}" href="#/account" aria-label="Your account. Plan: ${esc(b.label)}">${PERSON}${esc(b.label)}</a>`;
 }
 function stateBanner() {
   const m = S.meta.leagues[S.league]; let out = '';
@@ -249,7 +367,8 @@ function viewBoard() {
   const appsNow = D.dfsApps(S.live), appName = appsNow.includes(S.app) ? S.app : appsNow[0];
   if (b.source === 'app' && !appName) b.source = 'book';
   let rows = b.source === 'app' ? D.appRows(S.h, S.live, appName) : b.source === 'book' ? D.bookRows(S.h, S.live) : D.referenceRows(S.h, S.live, b.market);
-  rows = rows.filter((r) => inSlot(r.game));
+  rows = rows.filter((r) => inSlot(r.game) && !gameLocked(r.game));
+  const baseEmpty = !rows.length;
   const games = [...new Map(rows.filter((r) => r.game).map((r) => [r.game.id, r.game])).values()].sort((x, y) => x.date.localeCompare(y.date));
   const have = new Set(rows.map((r) => r.marketKey));
   // Kickoff windows: games that start at the same time, e.g. the Sunday 1:00 slate.
@@ -283,7 +402,8 @@ function viewBoard() {
   const win = WINS.some(([k]) => k === b.win) && (b.win !== 'l20' || showL20) ? b.win : 'l10';
   const sparkN = S.simple && win === 'l5' ? 5 : S.simple && win === 'l20' ? 20 : 10;
   viewBoard.rows = rows;
-  const top = b.q || b.side !== 'all' ? { rows: [] } : strongest((stars ? everyone.filter((r) => D.isStarRow(S.h, r)) : everyone).filter((r) => b.market === 'all' || r.marketKey === b.market));
+  const free = isFree();
+  const top = free || b.q || b.side !== 'all' ? { rows: [] } : strongest((stars ? everyone.filter((r) => D.isStarRow(S.h, r)) : everyone).filter((r) => b.market === 'all' || r.marketKey === b.market));
   const phone = PHONE.matches, old = b.source === 'app' && appsOld();
   const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? `sorted${b.dir > 0 ? ' asc' : ''}` : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${label}</th>`;
   const mk = (b.source !== 'ref' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
@@ -292,7 +412,9 @@ function viewBoard() {
   app.innerHTML = `${stateBanner()}
   <h1>${LEAGUES[S.league].name} Props Board</h1>
   <p class="sub">How often each player has cleared his line, and what could change that today. <b class="over">Green</b> means the over has been hitting, <b class="under">red</b> the under. Tap a player for the full picture.${b.source === 'book' ? '' : b.source === 'app' ? '' : ' Lines marked Ref are built from his own average, not posted by a sportsbook.'}</p>
+  ${freeBar()}
   ${slotBar()}
+  ${free ? `<a class="lockline" href="#/pricing">${LOCK}<b>Strongest Cases</b><span>The props with the most reasons pointing one way, from every game on the slate.</span><span class="go">Premium</span></a>` : ''}
   ${top.rows.length ? `<div class="topplays"><div class="tp-head"><h2>Strongest Cases</h2><span class="muted small">Most reasons pointing one way${stars ? ', among popular players' : ', from every player'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.why.verdict; const reason = r.why.list.filter((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0).sort((x, y) => y.weight - x.weight)[0]; return `<a class="tp ${side[0]}" href="${rowHref(r)}"><div class="tp-top"><img class="tp-face" src="${shotUrl(r.player)}" alt="" loading="lazy" onerror="this.remove()"><div class="tp-id"><b>${esc(r.player.n)}</b><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div></div></div><div class="tp-pick"><span class="tag ${side[0]}">${side}</span> <b>${r.line}</b> ${mlabel(r.market)}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(gist(reason, side)) : ''}</div></a>`; }).join('')}</div></div>` : ''}
   <div class="controls">
     ${popSeg()}
@@ -310,7 +432,7 @@ function viewBoard() {
   </div>
   ${old ? `<div class="banner"><b>Old lines, confirm in the app.</b> ${esc(appName)} lines were last pulled ${ago(S.live.lines.oddsApi?.updatedAt)}.</div>` : ''}
   ${rows.length && phone ? `<div class="controls"><label>Sort <select id="msort">${[['pop', 'Most Popular'], ['why', 'Strongest Reasons'], ['l10', 'Last 10 Hit Rate'], ['season', 'Season Hit Rate'], ['edge', 'Record Edge']].map(([k, l]) => `<option value="${k}" ${b.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div><div class="pcards">${rows.slice(0, Math.min(b.limit, 120)).map(boardCard(priced)).join('')}</div>${rows.length > 120 ? `<p class="note">Showing the first 120 of ${rows.length}. Pick a game or a stat to narrow it down.</p>` : ''}` : rows.length ? `<div class="table-wrap"><table><thead><tr>
-    ${th('player', 'Player', 'sticky')}<th class="c" data-tip="Add this pick to your pick'em entry">Entry</th>${th('pop', 'Rank', 'c', 'Popularity rank among offensive players. No public source publishes betting volume, so this ranks players by recent offensive production.')}<th>Stat</th>${th('line', 'Line')}${priced ? `<th class="n detail" data-tip="Sportsbook price for the over and the under">Over / Under</th>${th('implied', 'Market', 'n detail', "The sportsbook's own chance of the over once its margin is removed")}` : ''}
+    ${th('player', 'Player', 'sticky')}<th class="c col-entry" data-tip="Add this pick to your pick'em entry">Entry</th>${th('pop', 'Rank', 'c', 'Popularity rank among offensive players. No public source publishes betting volume, so this ranks players by recent offensive production.')}<th>Stat</th>${th('line', 'Line')}${priced ? `<th class="n detail" data-tip="Sportsbook price for the over and the under">Over / Under</th>${th('implied', 'Market', 'n detail', "The sportsbook's own chance of the over once its margin is removed")}` : ''}
     <th class="c" data-tip="His last ${sparkN} games, oldest to newest, against this line. Hover a bar for that game.">Last ${sparkN}</th>${th('l5', 'L5', 'c detail')}<th class="c simple-only" data-tip="Pick the stretch of games this column counts"><select id="winsel" class="thsel" aria-label="Time frame">${WINS.filter(([k]) => k !== 'l20' || showL20).map(([k, l]) => `<option value="${k}" ${win === k ? 'selected' : ''}>${l}</option>`).join('')}</select></th>${th('l10', 'L10', 'c detail')}${showL20 ? th('l20', 'L20', 'c detail') : ''}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c detail', 'Games against this opponent this season')}${th('split', 'H/A', 'c detail', 'Only home games if he is home next, only away games if away')}
     ${th('avg', 'L10 Avg', 'n detail', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c detail')}${th('dvp', 'Opp Rank', 'c detail', 'How much the opponent allows to this position in this stat. Green is generous, red is stingy.')}
     ${th('why', 'Reasons', 'c', 'How many separate reasons point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top ones.')}
@@ -318,6 +440,7 @@ function viewBoard() {
     ${priced ? th('play', playHead[0], 'c detail', playHead[1]) : ''}
     ${th('edge', 'Record Edge', 'n detail', priced ? 'From his season record alone: the hit rate pulled toward the market chance, minus the market chance. The lean weighs every reason, so the two can differ.' : 'From his season record alone: the hit rate pulled toward 50%, minus 50%. No price is posted, so this is not an expected value.')}
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced, showL20, win, sparkN)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="note"><a href="#" id="more" class="link">Show All ${rows.length}</a></p>` : ''}`
+    : free && baseEmpty && lockedIds().size && b.source !== 'ref' ? lockPanel(`Lines for ${plural(lockedIds().size, 'Game')} Are Locked`, `${A.freeGames(S.live).length ? 'The free game has no open lines right now: it has started, or its lines are not posted yet.' : 'There is no free game on the slate right now.'} Premium has the lines, leans and reasons for every game. All Players still shows everyone outside the locked games on a reference line.`)
     : b.source === 'book' && !D.bookRows(S.h, S.live).length ? empty('No Sportsbook Lines Right Now', S.h.state === 'in-season' ? 'Lines appear here when the sportsbook posts them, usually the day before a game. All Players shows everyone on a reference line in the meantime.' : `The season is over. All Players shows the finished ${esc(S.h.season)} season on reference lines.`)
     : empty('No Props Match', 'Loosen a filter above, or switch to Everyone.')}
   ${rows.length ? sourceLine(b.source === 'app' ? ['stats', 'apps', 'inj'] : b.source === 'book' ? ['stats', 'book', 'inj'] : ['stats', 'inj']) : ''}`;
@@ -376,7 +499,7 @@ const boardRow = (priced, showL20, win, sparkN) => (r, i) => {
   const tips = r.why.list.filter((x) => x.dir && x.weight > 0).slice(0, 3).map((x) => `${x.dir > 0 ? 'Over' : 'Under'}: ${x.label}. ${first(plain(x.text))}`).join(' ');
   return `<tr class="click" data-href="${rowHref(r)}">
   <td class="sticky"><div class="who">${face(p)}<b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${roleTag(p)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${p.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}</b><span>${whoLine(r)}</span></div></td>
-  <td class="c"><button class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></td>
+  <td class="c col-entry"><button class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></td>
   <td class="c">${r.star ? `<span class="${r.star <= 25 ? 'star' : 'faint'}">${r.star}</span>` : '<span class="faint">–</span>'}</td>
   <td>${mlabel(r.market)} ${leanTag(r)}</td>
   <td class="n"><b>${r.line}</b>${r.reference ? ' <span class="tag ref" data-tip="Reference line built from his own average. No sportsbook line is posted.">Ref</span>' : ''}${r.app ? `<div class="move" data-tip="${esc(r.app)} line. Sportsbook line: ${r.bookLine ?? 'none posted'}.">${r.bookLine === null ? 'No book line' : r.bookLine === r.line ? 'Same as book' : `Book ${r.bookLine}`}</div>` : moved}</td>
@@ -446,7 +569,7 @@ function entryDoc() {
 function renderTray() {
   let el = $('#tray');
   if (!el) { el = document.createElement('div'); el.id = 'tray'; el.className = 'tray'; document.body.appendChild(el); el.addEventListener('click', trayClick); }
-  if (!S.league || !S.h) { el.hidden = true; document.body.classList.remove('has-tray'); return; }
+  if (!S.league || !S.h || isFree()) { el.hidden = true; document.body.classList.remove('has-tray'); return; } // My Entries is part of Premium
   const st = entryState(), e = currentEntry(), total = st.list.reduce((n, x) => n + x.legs.length, 0);
   el.hidden = false; document.body.classList.add('has-tray'); el.classList.toggle('open', Boolean(st.open));
   const problems = entryProblems(e.legs).map(sentence), notes = correlationNotes(e.legs), now = Date.now();
@@ -503,6 +626,7 @@ function gapFacts(theirs, book, appName) {
 /** Wins, losses and ties at a line for one side: "7-5-1". */
 const wlt = (st, side) => `${side === 'under' ? st.misses : st.hits}-${side === 'under' ? st.hits : st.misses}-${st.pushes || 0}`;
 function viewPickem() {
+  if (isFree()) { lockScreen(`${LEAGUES[S.league].name} Pick'em Edge`, "Your pick'em app's line next to the sportsbook's line, with the player's own record at the app's line.", ['Lines from PrizePicks, Underdog, DraftKings Pick6 and ParlayPlay, or type your own.', 'A pick only when his record and the reasons back a side at that line.', 'My Entries: build up to three six-pick entries, check them for linked picks, then copy or download them.']); return; }
   const apps = D.dfsApps(S.live);
   const app0 = apps.includes(S.app) ? S.app : S.app === 'manual' || !apps.length ? 'manual' : apps[0];
   const manual = app0 === 'manual', appName = manual ? 'your app' : app0;
@@ -591,13 +715,14 @@ function viewGames() {
     <div class="small muted">${[g.venue, g.indoor === true ? 'Indoors' : null, g.weather?.text ? `${g.weather.text}${g.weather.temp !== null ? `, ${g.weather.temp}°F` : ''}` : null, g.note].filter(Boolean).map(esc).join(' · ')}</div>
     ${g.probables ? `<div class="small">Probable starters: ${['away', 'home'].map((k) => (g.probables[k] ? `<a class="link" href="#/${S.league}/player/pit/${g.probables[k].id}/pk">${esc(g.probables[k].name)}</a>` : 'TBD')).join(' vs ')}</div>` : ''}
     ${rate}
-    ${g.state === 'pre' ? `<a class="more link" href="#" data-game="${g.id}">View ${esc(g.away)} @ ${esc(g.home)} Props</a>` : ''}</div>`;
+    ${g.state === 'pre' ? (gameLocked(g) ? `<a class="lockmore small" href="#/pricing">${LOCK}Props for this game are part of Premium</a>` : `<a class="more link" href="#" data-game="${g.id}">View ${esc(g.away)} @ ${esc(g.home)} Props</a>`) : ''}</div>`;
   }).join('')}</div>` : empty('No Games Scheduled', S.live.next ? `The next game is ${esc(S.live.next.matchup)} on ${esc(new Date(S.live.next.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))}. Games and odds show up here a few days before.` : 'Games and odds show up here a few days before they are played.')}`;
   app.querySelectorAll('a.more').forEach((a) => { a.onclick = (e) => { e.preventDefault(); S.board.game = a.dataset.game; S.board.source = 'book'; S.board.market = 'all'; S.board.side = 'all'; location.hash = `#/${S.league}/props`; }; });
 }
 
 // ---------- defense vs position ----------
 function viewDefense(bucketArg) {
+  if (isFree()) { lockScreen(`${LEAGUES[S.league].name} Defense vs Position`, 'What each defense gives up per game to each position, stat by stat, ranked across the league.', ['Every team, every position group, every stat on the board.', 'Green for a generous matchup, red for a tough one.', 'Narrow it to one game or one kickoff window.']); return; }
   const cfg = S.h.cfg, bucket = (typeof bucketArg === 'string' && bucketArg) || viewDefense.bucket?.[S.league] || cfg.dvp.buckets[0];
   (viewDefense.bucket ||= {})[S.league] = bucket;
   let teams = Object.keys(S.h.dvp).filter((t) => S.h.dvp[t].b[bucket]);
@@ -632,7 +757,7 @@ function viewDefense(bucketArg) {
 async function viewTrack() {
   if (!app.querySelector('.tr-page')) app.innerHTML = SKELETON;
   let track = null;
-  try { const res = await fetch(`data/track.json?t=${Date.now()}`, { cache: 'no-store' }); if (res.ok) track = await res.json(); } catch { /* shown as empty */ }
+  try { track = await D.loadTrack(); } catch { /* shown as empty */ }
   if (S.view !== 'track') return;
   renderTrack(app, { track, league: S.league, esc, playerHref, faceFor, showStakes: SHOW_STAKES, title: `${LEAGUES[S.league].name} Track Record`, T });
 }
@@ -745,16 +870,18 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const again = (viewPlayer.again = () => viewPlayer(group, id, market.key, line, src));
   S.render = again;
   const game = D.nextGameFor(S.live, p.t), opp = game ? (game.home === p.t ? game.away : game.home) : null;
+  // His game is not a free game: the history, the chart and the log stay, the lines, lean and reasons do not.
+  const lockedP = gameLocked(game);
   const filt = (g) => g.filter((x) => (st.split === 'all' || (st.split === 'home') === x.home) && (!st.vs || x.opp === opp) && (!mateOff || (x.team === p.t && !mateOff.played.has(x.gi))) && (st.script === 'all' || (st.script === 'blow') === D.isBlowout(S.league, x)) && (!st.full || !x.low) && (!st.qb || (x.team === p.t && qb.started.has(x.gi))));
   const shown = filt(all).slice(0, st.range === 'all' ? 999 : st.range);
   const sum = D.summarize(shown, line), season = D.summarize(all, line);
   const mkt = main && line === main.line ? D.marketProb(main) : null;
-  const rowNow = D.buildRow(S.h, S.live, p, market.key, line, lines.find((l) => l.line === line) || null, game);
+  const rowNow = lockedP ? null : D.buildRow(S.h, S.live, p, market.key, line, lines.find((l) => l.line === line) || null, game);
   const why = rowNow?.why, side = why?.verdict === 'under' ? 'under' : 'over';
   const e = D.estimate(rowNow?.rec ?? season, mkt);
   const leg = currentEntry().legs.find((l) => l.playerId === p.id), legHere = leg && leg.marketKey === market.key && leg.line === line ? leg : null;
-  const bucket = bucketOf(S.league, group, p.p, p.p === 'SP'), dvp = opp && bucket ? S.h.dvp[opp]?.b?.[bucket]?.[market.key] : null;
-  const rep = (viewPlayer.rep = S.h.state === 'in-season' ? D.opponentReport(S.h, p, market.key, opp, line) : null);
+  const bucket = bucketOf(S.league, group, p.p, p.p === 'SP'), dvp = opp && bucket && !lockedP ? S.h.dvp[opp]?.b?.[bucket]?.[market.key] : null;
+  const rep = (viewPlayer.rep = S.h.state === 'in-season' && !lockedP ? D.opponentReport(S.h, p, market.key, opp, line) : null);
   const repOk = rep && rep.games.length >= 3;
   const inj = S.live.injuryById.get(p.id);
   const shot = shotUrl(p);
@@ -775,17 +902,18 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   <div class="chips statchips">${markets.map((m) => `<span class="chip ${m.key === market.key ? 'on' : ''}" data-m="${m.key}">${mlabel(m)}</span>`).join('')}</div>
   <div class="controls">
     <label>Line <span class="stepper"><button id="dn" aria-label="Lower line">−</button><input id="ln" type="number" step="0.5" inputmode="decimal" value="${line}" aria-label="Line"><button id="up" aria-label="Raise line">+</button></span></label>
-    ${main ? `<span class="chip app ${src === 'book' ? 'on' : ''}" style="--ac:${BOOK_COLOR}" data-l="${main.line}" data-src="book" data-tip="${esc(main.books[0].b)}'s line${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `. Opened at ${main.open.line}.` : ''}">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? `<span class="detail">&nbsp;· ${odds(main.books[0].o)} / ${odds(main.books[0].u)}</span>` : ''}</span>` : ''}${appLines.map((a) => `<span class="chip app ${src === a.app ? 'on' : ''}" style="--ac:${appStyle(a.app)[0]}" data-l="${a.line}" data-src="${esc(a.app)}" data-tip="${esc(a.app)}'s line${appsOld() ? ', from an old pull. Confirm it in the app' : ''}. Tap to measure the chart and every hit rate against it.">${appBadge(a.app)}${esc(appShort(a.app))} ${a.line}</span>`).join('')}${main || appLines.length ? '' : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is built from his recent average.">Reference Line</span>'}${appLines.length && appsOld() ? '<span class="tag w" data-tip="Pick\'em lines are from an old pull.">Old line, confirm in the app</span>' : ''}
+    ${main ? `<span class="chip app ${src === 'book' ? 'on' : ''}" style="--ac:${BOOK_COLOR}" data-l="${main.line}" data-src="book" data-tip="${esc(main.books[0].b)}'s line${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `. Opened at ${main.open.line}.` : ''}">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? `<span class="detail">&nbsp;· ${odds(main.books[0].o)} / ${odds(main.books[0].u)}</span>` : ''}</span>` : ''}${appLines.map((a) => `<span class="chip app ${src === a.app ? 'on' : ''}" style="--ac:${appStyle(a.app)[0]}" data-l="${a.line}" data-src="${esc(a.app)}" data-tip="${esc(a.app)}'s line${appsOld() ? ', from an old pull. Confirm it in the app' : ''}. Tap to measure the chart and every hit rate against it.">${appBadge(a.app)}${esc(appShort(a.app))} ${a.line}</span>`).join('')}${main || appLines.length ? '' : lockedP ? '<span class="tag ref" data-tip="The posted lines for this game are part of Premium. The chart below is measured against a reference line built from his recent average. Type any line to measure him against it.">Reference Line</span>' : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is built from his recent average.">Reference Line</span>'}${appLines.length && appsOld() ? '<span class="tag w" data-tip="Pick\'em lines are from an old pull.">Old line, confirm in the app</span>' : ''}
     ${rowNow ? `<span class="entry-add"><span class="lbl">Add to Entry</span><div class="seg" id="addleg">${['over', 'under'].map((v) => `<button data-v="${v}" class="${legHere?.side === v ? `on ${v[0]}` : ''}" data-tip="${legHere?.side === v ? 'In your entry. Click to remove.' : `Add ${esc(p.n)} ${v} ${line} ${mlabel(market)} to your entry`}">${T(v)}</button>`).join('')}</div></span>` : ''}
   </div>
+  ${lockedP ? lockPanel('Lines, Lean and Reasons Are Locked', `${esc(game.away)} @ ${esc(game.home)} is not a free game. His game log and charts below are free, measured against a reference line from his own average. Premium adds the posted lines, line history, the lean and the reasons behind it for every game.`) : ''}
   ${why ? `<div class="bottomline bl-${why.verdict}"><b>${why.verdict === 'none' ? 'No Clear Pick' : `${T(side)} ${line} ${mlabel(market)}`}</b><span>${why.verdict === 'none' ? (why.held ? esc(sentence(why.held)) : `${plural(why.pro, 'reason')} for the over, ${why.con} for the under. Nothing separates them.`) : `${plural(nFor, 'reason')} for, ${nAgainst} against. ${topReason ? esc(gist(topReason, side)) : ''}${graded < 8 ? ` <b class="warn">Small sample: only ${plural(graded, 'game')} to go on.</b>` : ''}`}${check && !SHOW_STAKES ? ` <span class="pricecheck">Price check, ${check.side}: ${priceCheck(check).replace(/^E/, 'e')}.</span>` : ''}${SHOW_STAKES && rowNow?.bet?.units ? ` <b class="over">Suggested: ${rowNow.bet.units}u ${rowNow.bet.side}.</b>` : ''}</span></div>` : ''}
   <div class="tiles">
     ${why ? `<div class="tile${tone(why.verdict === 'over' ? 1 : why.verdict === 'under' ? -1 : 0)}" data-tip="The one lean for this prop: every reason below weighed together. The board shows the same lean."><label>Lean</label><b>${why.verdict === 'none' ? 'No Lean' : T(why.verdict)}</b><small>${why.pro} for the over, ${why.con} for the under</small></div>` : ''}
     <div class="tile${tone(sum.rate === null ? 0 : sum.rate >= 0.55 ? 1 : sum.rate <= 0.45 ? -1 : 0)}" data-tip="How often he finished ${side} ${line} in the games charted below"><label>${T(side)} ${line}</label><b>${pct(rate)}</b><small>${side === 'under' ? sum.misses : sum.hits} of ${sum.hits + sum.misses}${sum.pushes ? ` · ${plural(sum.pushes, 'tie')}` : ''}</small></div>
-    <div class="tile detail${tone(sum.avg === null ? 0 : sum.avg > line ? 1 : sum.avg < line ? -1 : 0)}"><label>Average</label><b>${f1(sum.avg)}</b><small>Median ${f1(sum.med)}</small></div>
-    <div class="tile detail${tone(!sum.ci ? 0 : sum.ci.low >= 0.5 ? 1 : sum.ci.high <= 0.5 ? -1 : 0)}" data-tip="95% range for his true over rate given this many games. A wide range means a small sample."><label>Likely Range</label><b>${sum.ci ? `${Math.round(sum.ci.low * 100)}–${Math.round(sum.ci.high * 100)}%` : '–'}</b><small>Over rate, ${plural(sum.n, 'game')}</small></div>
+    <div class="tile${lockedP ? '' : ' detail'}${tone(sum.avg === null ? 0 : sum.avg > line ? 1 : sum.avg < line ? -1 : 0)}"><label>Average</label><b>${f1(sum.avg)}</b><small>Median ${f1(sum.med)}</small></div>
+    <div class="tile${lockedP ? '' : ' detail'}${tone(!sum.ci ? 0 : sum.ci.low >= 0.5 ? 1 : sum.ci.high <= 0.5 ? -1 : 0)}" data-tip="95% range for his true over rate given this many games. A wide range means a small sample."><label>Likely Range</label><b>${sum.ci ? `${Math.round(sum.ci.low * 100)}–${Math.round(sum.ci.high * 100)}%` : '–'}</b><small>Over rate, ${plural(sum.n, 'game')}</small></div>
     ${mkt ? `<div class="tile detail${tone(mkt.over >= 0.52 ? 1 : mkt.over <= 0.48 ? -1 : 0)}" data-tip="The sportsbook's chance of the over once its margin is removed"><label>Market Says</label><b>${pct(mkt.over)}</b><small>Over, fair price ${odds(probToAmerican(mkt.over))}</small></div>` : ''}
-    <div class="tile detail${tone(e.edge > 0.02 ? 1 : e.edge < -0.02 ? -1 : 0)}" data-tip="From his season record alone${lowN ? ' (full games only)' : ''}: the over rate pulled toward ${mkt ? 'the market chance' : '50%'} by ${D.PRIOR} phantom games, so small samples cannot produce big edges. The lean weighs every reason, so the two can differ."><label>Record Estimate</label><b>${pct(e.est)}</b><small>${signed(e.edge)} vs ${mkt ? 'the market' : '50%'}</small></div>
+    ${lockedP ? '' : `<div class="tile detail${tone(e.edge > 0.02 ? 1 : e.edge < -0.02 ? -1 : 0)}" data-tip="From his season record alone${lowN ? ' (full games only)' : ''}: the over rate pulled toward ${mkt ? 'the market chance' : '50%'} by ${D.PRIOR} phantom games, so small samples cannot produce big edges. The lean weighs every reason, so the two can differ."><label>Record Estimate</label><b>${pct(e.est)}</b><small>${signed(e.edge)} vs ${mkt ? 'the market' : '50%'}</small></div>`}
     ${check ? (SHOW_STAKES ? `<div class="tile${tone(check.units ? 1 : 0)}"><label>Bet Sizing</label><b>${check.units ? `${check.units}u ${check.side}` : 'Pass'}</b><small>${check.units ? `Risk ${money(check.units * 10)} per $1,000` : esc(check.stop || 'the edge is too small')}</small></div>` : `<div class="tile" data-tip="${esc(`${T(check.side)} at ${odds(check.price)} (${check.book}). The estimate is his season record pulled toward the market. A check on the price, not a recommendation.`)}"><label>Price Check</label><b>${pct(check.prob)}</b><small>Needed ${pct(check.breakEven, 1)} at <span class="price">${odds(check.price)}</span> ${check.side}</small></div>`) : ''}
     ${dvp && !repOk ? `<div class="tile${tone(dvp[1] > S.h.dvpTeams * 2 / 3 ? 1 : dvp[1] <= S.h.dvpTeams / 3 ? -1 : 0)}" data-tip="Green means this defense gives up a lot of this stat. Red means it gives up little."><label>${esc(opp)} Allows</label><b>${dvp[0].toFixed(1)}</b><small>Rank ${dvp[1]} of ${S.h.dvpTeams}</small></div>` : ''}
   </div>
@@ -806,7 +934,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   <div class="cols section">
   ${why ? `<div class="panel pad why"><h2>${why.verdict === 'none' ? 'Why There Is No Clear Lean' : `Why the ${T(side)} Is the Lean`} ${proCon(why)}</h2>
     ${why.list.map((x) => { const t = forSide(x.text, reasonSide(x)), a = first(t); return `<div class="reason ${(x.dir && x.weight > 0) || x.key === 'thin' ? '' : 'detail'}">${tri(x.dir)}<div><b>${esc(x.label)}</b> <span class="small ${x.dir > 0 ? 'over' : x.dir < 0 ? 'under' : 'faint'}">${x.dir > 0 ? 'Favors the over' : x.dir < 0 ? 'Favors the under' : 'Context'}</span><div class="muted">${esc(a)}<span class="detail">${esc(t.slice(a.length))}</span></div></div></div>`; }).join('')}
-    <p class="note simple-only">Detailed mode shows every reason and the full numbers.</p><p class="note detail">Each reason is weighed separately. Small samples are marked and count for less. A lean needs at least 8 games and two reasons that agree, or a season record strong enough that its likely range clears 50%.</p></div>` : '<div></div>'}
+    <p class="note simple-only">Detailed mode shows every reason and the full numbers.</p><p class="note detail">Each reason is weighed separately. Small samples are marked and count for less. A lean needs at least 8 games and two reasons that agree, or a season record strong enough that its likely range clears 50%.</p></div>` : lockedP ? `<div class="panel pad lockcard"><h2>${LOCK}Why the Lean</h2><p class="muted">Every reason for and against, weighed together: season record, recent form, playing time, key teammates out, matchup, blowout risk, rest, weather and the sportsbook's price. Part of Premium for this game.</p><a class="link small" href="#/pricing">Compare Free and Premium</a></div>` : '<div></div>'}
   <div class="grid">
     <div class="panel pad"><h2>Over ${line} by Sample</h2><table class="plain"><tbody>${windows.map(([l, g]) => { const s = D.summarize(g, line); return `<tr><td>${esc(l)}</td><td class="c">${hrCell(s)}</td><td class="n muted">Avg ${f1(s.avg)}</td></tr>`; }).join('')}</tbody></table></div>
     ${lines.some((l) => !l.main && l.books[0].o !== null) ? `<div class="panel pad"><h2>Alternate Lines</h2><p class="note above">Needed is the chance the price requires. Compare it with how often he cleared that line.</p><table class="plain"><thead><tr><th>Over</th><th class="n">Price</th><th class="n">Needed</th><th class="c">L10</th><th class="c">Season</th></tr></thead><tbody>${lines.filter((l) => l.books[0].o !== null).map((l) => `<tr class="click" data-l="${l.line}"><td><b>${l.line}</b>${l.main ? ' <span class="tag b">Main</span>' : ''}</td><td class="n price">${odds(l.books[0].o)}</td><td class="n">${pct(americanToImplied(l.books[0].o))}</td><td class="c">${hrCell(D.summarize(all.slice(0, 10), l.line))}</td><td class="c">${hrCell(D.summarize(all, l.line))}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -978,7 +1106,10 @@ document.addEventListener('mousemove', showTip);
 document.addEventListener('click', (e) => { if (window.matchMedia('(hover: none)').matches) setTimeout(() => showTip(e), 0); });
 document.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
 
+let meAt = Date.now();
 async function refresh() {
+  // Every ten minutes, also ask who we are: a trial or a promo can run out while the page is open.
+  if (A.isBackend() && Date.now() - meAt > 600000 && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) { meAt = Date.now(); A.refresh().catch(() => {}); }
   try {
     const meta = await D.loadMeta();
     const changed = meta.generatedAt !== S.meta?.generatedAt;
