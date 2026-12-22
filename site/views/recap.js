@@ -127,11 +127,11 @@ export function renderRecap(el, ctx) {
 
   // ---- page ----
   const tiles = `<div class="rc-jump" role="group" aria-label="Sections">
+    <button type="button" data-jump="rc-box"><label>Box Score</label><b>${box.teams.reduce((n, t) => n + new Set(t.sections.flatMap((s) => s.rows.map((r) => r.player.id))).size, 0)}</b><small>Players with stats</small></button>
     <button type="button" data-jump="rc-calls"><label>Our Calls</label><b class="${graded ? '' : 'none'}">${calls.plays.length ? R.recordText(rec) : 'None'}</b><small>${calls.plays.length ? `${plural(calls.plays.length, 'call')}${calls.strongest.n ? `, ${calls.strongest.n} strongest` : ''}` : 'No calls on file'}</small></button>
     <button type="button" data-jump="rc-yours"><label>Your Picks</label><b class="${/\d/.test(yourTile[0]) ? '' : 'none'}">${ctx.free ? ctx.LOCK : ''}${yourTile[0]}</b><small>${yourTile[1]}</small></button>
-    <button type="button" data-jump="rc-box"><label>Box Score</label><b>${box.teams.reduce((n, t) => n + new Set(t.sections.flatMap((s) => s.rows.map((r) => r.player.id))).size, 0)}</b><small>Players with stats</small></button>
     <button type="button" data-jump="rc-next"><label>For Next ${league === 'nfl' ? 'Week' : 'Game'}</label><b>${blocks.length}</b><small>${blocks.length === 1 ? 'Block of facts' : 'Blocks of facts'}</small></button></div>`;
-  el.innerHTML = `<div class="rc-page"><div class="ptop">${back}<div class="phead"><div><h1>${esc(game.a)} @ ${esc(game.h)} Recap</h1></div></div></div>${head}${tiles}${ours}${yours}${boxSec}${nextSec}</div>`;
+  el.innerHTML = `<div class="rc-page"><div class="ptop">${back}<div class="phead"><div><h1>${esc(game.a)} @ ${esc(game.h)} Recap</h1></div></div></div>${head}${tiles}${boxSec}${ours}${yours}${nextSec}</div>`;
 
   // ---- behaviour ----
   el.querySelectorAll('.rc-tsw button').forEach((b) => { b.onclick = () => { ctx.sortState._team = Number(b.dataset.team); el.querySelector('.rc-boxes').dataset.team = b.dataset.team; el.querySelectorAll('.rc-tsw button').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); }; });
