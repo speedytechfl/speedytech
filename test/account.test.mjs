@@ -236,6 +236,9 @@ test('planSummary says what the plan is and when it ends', () => {
   assert.match(text(me({ tier: 'premium', reason: 'trial', until: at(0.5) })), /^1 day left/);
   assert.match(text(me({ tier: 'premium', reason: 'subscription', sub: { status: 'active', renewsAt: at(20), cancelAtPeriodEnd: false } })), /\$4\.99 a month\. Renews 2027-01-11\./);
   assert.match(text(me({ tier: 'premium', reason: 'subscription', until: at(20), sub: { status: 'active', renewsAt: at(20), cancelAtPeriodEnd: true } })), /will not renew\. Premium stays on until 2027-01-11/);
+  // What the server really sends for a canceled subscription: no renewal date, the end of the paid period in `until` and `sub.periodEnd`.
+  assert.match(text(me({ tier: 'premium', reason: 'subscription', until: at(12), sub: { status: 'active', renewsAt: null, periodEnd: at(12), cancelAtPeriodEnd: true } })), /will not renew\. Premium stays on until 2027-01-03/);
+  assert.match(text(me({ tier: 'premium', reason: 'subscription', until: null, sub: { status: 'active', renewsAt: null, periodEnd: at(12), cancelAtPeriodEnd: true } })), /stays on until 2027-01-03/);
   assert.match(text(me({ tier: 'premium', reason: 'subscription', sub: { status: 'past_due', renewsAt: null, cancelAtPeriodEnd: false } })), /payment did not go through/);
   assert.match(text(me({ tier: 'premium', reason: 'promo', until: at(30), compUntil: at(30) })), /promo code\. 30 days left, until 2027-01-21/);
   assert.match(text(me({ tier: 'premium', reason: 'promo', lifetime: true })), /Lifetime/);

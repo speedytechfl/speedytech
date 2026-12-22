@@ -46,7 +46,9 @@ export function planSummary(m, now = Date.now(), fmt = date) {
   if (a.reason === 'subscription') {
     const s = a.sub || {}, on = s.renewsAt ? fmt(s.renewsAt) : '';
     if (s.status === 'past_due') return { title: 'Premium', tone: 'warn', lines: ['The last payment did not go through. Update your card in Manage Billing to keep Premium.'] };
-    if (s.cancelAtPeriodEnd) return { title: 'Premium', tone: 'premium', lines: [`Your subscription is canceled and will not renew.${on ? ` Premium stays on until ${on}.` : ''}`] };
+    // A canceled subscription has no renewal date: the server gives the end of the paid period instead.
+    const end = a.until || s.periodEnd || s.renewsAt;
+    if (s.cancelAtPeriodEnd) return { title: 'Premium', tone: 'premium', lines: [`Your subscription is canceled and will not renew.${end ? ` Premium stays on until ${fmt(end)}.` : ''}`] };
     return { title: 'Premium', tone: 'premium', lines: [`${pl.priceLabel || ''} a ${pl.interval || 'month'}.${on ? ` Renews ${on}.` : ''} Cancel any time in Manage Billing.`] };
   }
   if (a.reason === 'promo') {

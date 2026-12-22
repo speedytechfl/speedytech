@@ -227,11 +227,11 @@ function drawUsers() {
     const id = idOf(row.dataset.id), email = row.dataset.email, act = b.dataset.act;
     try {
       if (act === 'grant') {
-        const v = window.prompt(`Days of Premium to add for ${email}. A negative number takes days away.`, '30');
+        const v = window.prompt(`Days of Premium to add for ${email}. A negative number takes days away. Type "lifetime" for access that never ends, or "lifetime off" to end it.`, '30');
         if (v === null) return;
-        const days = Number(String(v).trim());
-        if (!Number.isInteger(days) || days === 0 || Math.abs(days) > 3650) { say('Enter a whole number of days, such as 30 or -7.'); return; }
-        b.disabled = true; await post('user_grant', { id, days });
+        const word = String(v).trim().toLowerCase(), life = /^lifetime( on| off)?$/.test(word), days = life ? 0 : Number(word);
+        if (!life && (word === '' || !Number.isInteger(days) || days === 0 || Math.abs(days) > 3650)) { say('Enter a whole number of days, such as 30 or -7, or the word lifetime.'); return; }
+        b.disabled = true; await post('user_grant', life ? { id, days: 0, lifetime: !word.endsWith('off') } : { id, days });
       } else if (act === 'link') {
         b.disabled = true; const res = await post('user_reset_link', { id });
         st.link = { email, url: String(res.url || '') }; b.disabled = false; say(''); drawUsers(); $('#reset-url')?.select(); return;
