@@ -8,6 +8,8 @@ import * as A from './lib/account.js';
 import { renderAccount, renderPricing, renderReset } from './views/account.js';
 import { renderTerms, renderPrivacy } from './views/legal.js';
 import { startTheme } from './views/theme.js';
+import { renderRecap, recentResults } from './views/recap.js';
+import { gameIndex } from './lib/recap.js';
 
 // Stake suggestions stay off until the track record has enough graded picks to back them.
 // With this off the site shows a neutral price check instead of units, everywhere.
@@ -220,8 +222,9 @@ const whoLine = (r, withLogo = true) => `${withLogo ? logo(r.player.t) : ''}${es
 const firstMarket = (p) => S.h.cfg.markets.find((m) => m.group === p.group).key;
 function setTitle(page) { document.title = `${page ? `${page} · ` : ''}${S.league ? `${LEAGUES[S.league].name} · ` : ''}Speedy Sports Props`; }
 /** Where Back on a player page goes: the last list page you were on, at the spot you left it. */
-function backTarget() { return S.backTo && S.backTo.startsWith(`#/${S.league}/`) ? S.backTo : `#/${S.league}/props`; }
-function backLabel() { const v = backTarget().split('/')[2] || 'props'; return VIEWS.find((x) => x[0] === v)?.[1] || 'Props Board'; }
+/** A game recap goes back to the list it was opened from; a player page opened from a recap goes back to that recap. */
+function backTarget() { const to = S.view === 'game' ? S.gameBack : S.backTo; return to && to.startsWith(`#/${S.league}/`) ? to : `#/${S.league}/${S.view === 'game' ? 'games' : 'props'}`; }
+function backLabel() { const v = backTarget().split('/')[2] || 'props'; return v === 'game' ? 'Game Recap' : VIEWS.find((x) => x[0] === v)?.[1] || 'Props Board'; }
 function goBack() { const to = backTarget(); S.restore = to; location.hash = to; }
 
 // ---------- account pages (backend mode only) ----------
@@ -268,7 +271,8 @@ A.subscribe(async (ev) => {
 async function route() {
   // Remember where you were on the page you are leaving, so Back can put you there again.
   if (S.hashNow && !/\/player\//.test(S.hashNow)) { (S.scrolls ||= {})[S.hashNow] = scrollY; if (/\/player\//.test(location.hash)) S.backTo = S.hashNow; }
-  const cameFromPlayer = /\/player\//.test(S.hashNow || '');
+  if (S.hashNow && !/\/(player|game)\//.test(S.hashNow) && /\/game\//.test(location.hash)) S.gameBack = S.hashNow;
+  const cameFromPlayer = /\/(player|game)\//.test(S.hashNow || ''); // a player page or a game recap: both are a step in from a list
   S.hashNow = location.hash;
   const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const parts = path.split('/').filter(Boolean);
@@ -295,7 +299,7 @@ async function route() {
     if (location.hash !== S.hashNow) return;
     parts[1] = 'home';
   }
-  const fns = { home: viewHome, props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, track: viewTrack, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5], parts[6] ? decodeURIComponent(parts[6]) : undefined) };
+  const fns = { home: viewHome, props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, track: viewTrack, game: () => viewRecap(parts[2]), player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5], parts[6] ? decodeURIComponent(parts[6]) : undefined) };
   // Anything else, including pages that have been retired, lands on the board.
   if (!fns[parts[1] || 'props']) { location.replace(`#/${league}/props`); return; }
   if (parts[1] !== 'home') store.set('league', league);
@@ -321,7 +325,9 @@ async function route() {
   S.playerKey = playerKey;
   const before = samePlayer ? $('.chartbox')?.getBoundingClientRect() : null;
   if (!samePlayer) window.scrollTo(0, 0);
-  S.render();
+  const drawn = S.render();
+  // The recap waits for the track record, so the page is not there to scroll until it arrives.
+  if (S.view === 'game') { const here = location.hash; await drawn; if (location.hash !== here) return; }
   if (S.view !== 'player' && (S.restore === location.hash || cameFromPlayer) && S.scrolls?.[location.hash]) window.scrollTo(0, S.scrolls[location.hash]);
   S.restore = null;
   if (samePlayer) {
@@ -334,12 +340,12 @@ async function route() {
       box.classList.add('swap');
     }
   }
-  if (S.view !== 'player') setTitle(S.view === 'home' ? 'Prop Research for NFL, NBA and MLB' : VIEWS.find((x) => x[0] === S.view)?.[1]);
+  if (S.view !== 'player' && S.view !== 'game') setTitle(S.view === 'home' ? 'Prop Research for NFL, NBA and MLB' : VIEWS.find((x) => x[0] === S.view)?.[1]);
   renderTray();
 }
 
 function chrome() {
-  const lg = S.league || store.get('league', null) || 'nfl', keep = VIEWS.some((x) => x[0] === S.view) ? S.view : 'props';
+  const lg = S.league || store.get('league', null) || 'nfl', keep = VIEWS.some((x) => x[0] === S.view) ? S.view : S.view === 'game' ? 'games' : 'props';
   $('#leagueTabs').innerHTML = ['nfl', 'nba', 'mlb'].map((k) => {
     const m = S.meta.leagues[k];
     return `<a href="#/${k}/${keep}" class="${k === lg ? 'on' : ''}" data-tip="${m ? `${esc(m.season)} season, ${esc(String(m.state).replace('-', ' '))}` : 'No data'}">${LEAGUES[k].name}<span class="dot ${m?.state === 'in-season' ? 'live' : ''}"></span></a>`;
@@ -347,7 +353,7 @@ function chrome() {
   document.body.classList.toggle('simple', S.simple);
   const nav = $('#viewTabs');
   const free = isFree(), more = A.isBackend() && !A.hasSubscription(A.me()) && !A.user()?.admin ? [...MORE, ['pricing', 'Pricing']] : MORE;
-  nav.innerHTML = `<div class="views-in">${VIEWS.map(([k, label]) => `<a href="#/${lg}/${k}" class="${S.league && S.view === k ? 'on' : ''}">${label}${free && PREMIUM_VIEWS.has(k) ? `${LOCK}<span class="sr"> (Premium)</span>` : ''}</a>`).join('')}<span class="gap"></span>${more.map(([k, label]) => `<a href="#/${k}" class="sec ${S.view === k ? 'on' : ''}">${label}</a>`).join('')}</div>`;
+  nav.innerHTML = `<div class="views-in">${VIEWS.map(([k, label]) => `<a href="#/${lg}/${k}" class="${S.league && (S.view === k || (k === 'games' && S.view === 'game')) ? 'on' : ''}">${label}${free && PREMIUM_VIEWS.has(k) ? `${LOCK}<span class="sr"> (Premium)</span>` : ''}</a>`).join('')}<span class="gap"></span>${more.map(([k, label]) => `<a href="#/${k}" class="sec ${S.view === k ? 'on' : ''}">${label}</a>`).join('')}</div>`;
   accountControl();
   const on = $('a.on', nav); if (on) nav.scrollLeft = on.offsetLeft + on.offsetWidth > nav.clientWidth - 48 ? on.offsetLeft - 16 : 0;
   const mode = $('#mode');
@@ -725,7 +731,7 @@ function renderTray() {
   el.hidden = false; document.body.classList.add('has-tray'); el.classList.toggle('open', Boolean(st.open));
   const problems = entryProblems(e.legs).map(sentence), notes = correlationNotes(e.legs), now = Date.now();
   const tabs = st.list.map((x, i) => `<button data-entry="${i}" class="${i === st.cur ? 'on' : ''}"><span class="wide">Entry&nbsp;</span>${esc(x.name)}<span class="n">${x.legs.length}/${ENTRY_SIZE}</span></button>`).join('');
-  const bar = (hint) => `<div class="tray-bar" data-act="toggle">${S.view === 'player' ? '<button class="tray-back" data-act="back" aria-label="Back to the list">Back</button>' : ''}<b>My Entries</b><div class="seg">${tabs}</div>${hint ? `<span class="small muted">${hint}</span>` : ''}<span class="tray-open">${st.open ? 'Close' : 'Open'}</span></div>`;
+  const bar = (hint) => `<div class="tray-bar" data-act="toggle">${S.view === 'player' || S.view === 'game' ? '<button class="tray-back" data-act="back" aria-label="Back to the list">Back</button>' : ''}<b>My Entries</b><div class="seg">${tabs}</div>${hint ? `<span class="small muted">${hint}</span>` : ''}<span class="tray-open">${st.open ? 'Close' : 'Open'}</span></div>`;
   if (!st.open) { el.innerHTML = bar(e.legs.length ? (problems.length ? esc(problems[0]) : `Entry ${esc(e.name)} is ready`) : 'Press + on any prop to start an entry'); return; }
   el.innerHTML = `${bar('')}
   <div class="tray-body">
@@ -757,7 +763,7 @@ function trayClick(ev) {
   } else return;
   saveEntries(); renderTray();
   // Keep the add buttons on the page in step with the tray.
-  if (S.view === 'props') syncAddButtons(); else if (S.view === 'player') viewPlayer.again?.();
+  if (S.view === 'props') syncAddButtons(); else if (S.view === 'player') viewPlayer.again?.(); else if (S.view === 'game') S.render?.();
 }
 
 // ---------- pick'em edge ----------
@@ -852,6 +858,7 @@ const RATE = { good: 'Nothing Unusual', bad: 'Check Before Betting', mixed: 'Mix
 function viewGames() {
   // Upcoming and live games first, finished games last.
   const games = S.live.slate.filter(inSlot).sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
+  const shown = new Set(); // finished games with a card here, so Recent Results does not list them twice
   const side = (g, t, rec, score, ml) => `<div class="team">${S.h.teams[t]?.logo ? `<img src="${esc(S.h.teams[t].logo)}" alt="" onerror="this.remove()">` : ''}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price">${odds(ml)}</span>` : ''}</div>`;
   const mv = (cur, open, fmt = (x) => x) => (open !== null && open !== undefined && cur !== null && open !== cur ? `<div class="move">Opened ${fmt(open)}</div>` : '');
   app.innerHTML = `${stateBanner()}<div class="pagehead"><h1>${LEAGUES[S.league].name} Games &amp; Odds</h1><p class="key-line"><span><i class="sw o"></i>Nothing Unusual</span><span><i class="sw u"></i>Check Before Betting</span><span>Checks on injuries, rest, weather and line moves. Not predictions.</span></p></div>${slotBar()}
@@ -860,15 +867,38 @@ function viewGames() {
     const sp = (x) => (x > 0 ? `+${x}` : `${x}`);
     const rt = g.state === 'pre' ? rateGame(S.h, S.live, g) : null;
     const rate = rt && rt.verdict !== 'none' ? `<div class="rate ${rt.verdict}"><div class="rate-h">${RATE[rt.verdict] || RATE.mixed}</div>${rt.reasons.map((r) => `<div class="rate-r">${tri(r.pts)}<span>${esc(sentence(r.text))}</span></div>`).join('')}</div>` : '';
-    return `<div class="panel game ${rt ? `rate-${rt.verdict}` : ''}" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span>${g.tv ? `<span class="tv" data-tip="${esc(g.tv)}">${esc(g.tv)}</span>` : ''}</div>
+    const recap = g.state === 'post' && gameIndex(S.h, g.id) >= 0;
+    if (recap) shown.add(String(g.id));
+    return `<div class="panel game ${rt ? `rate-${rt.verdict}` : ''}${recap ? ' done' : ''}" data-gid="${g.id}"><div class="when"><span>${g.state === 'in' ? `<span class="live">LIVE</span> ${esc(g.status)}` : g.state === 'post' ? esc(g.status || 'Final') : esc(when(g.date))}${g.typeLabel && g.type !== 2 ? ` · ${esc(g.typeLabel)}` : ''}</span>${g.tv ? `<span class="tv" data-tip="${esc(g.tv)}">${esc(g.tv)}</span>` : ''}</div>
     ${side(g, g.away, g.awayRecord, g.as, o?.awayML)}${side(g, g.home, g.homeRecord, g.hs, o?.homeML)}
     ${o ? `<div class="odds"><div><label>Spread</label><b>${esc(g.home)} ${o.spread === null ? '–' : sp(o.spread)}</b>${mv(o.spread, o.open?.spread, sp)}</div><div><label>Total</label><b>${o.total ?? '–'}</b> <span class="small price detail">${odds(o.overOdds)} / ${odds(o.underOdds)}</span>${mv(o.total, o.open?.total)}</div><div data-tip="The moneyline with the sportsbook's margin removed"><label>Win Chance</label><b>${dv ? `${esc(g.home)} ${pct(dv.a)}` : '–'}</b>${mv(o.homeML, o.open?.homeML, odds)}</div></div>` : ''}
     <div class="small muted">${[g.venue, g.indoor === true ? 'Indoors' : null, g.weather?.text ? `${g.weather.text}${g.weather.temp !== null ? `, ${g.weather.temp}°F` : ''}` : null, g.note].filter(Boolean).map(esc).join(' · ')}</div>
     ${g.probables ? `<div class="small">Probable starters: ${['away', 'home'].map((k) => (g.probables[k] ? `<a class="link" href="#/${S.league}/player/pit/${g.probables[k].id}/pk">${esc(g.probables[k].name)}</a>` : 'TBD')).join(' vs ')}</div>` : ''}
     ${rate}
-    ${g.state === 'pre' ? (gameLocked(g) ? `<a class="lockmore small" href="#/pricing">${LOCK}Props for this game are part of Premium</a>` : `<a class="more link" href="#" data-game="${g.id}">View ${esc(g.away)} @ ${esc(g.home)} Props</a>`) : ''}</div>`;
+    ${g.state === 'pre' ? (gameLocked(g) ? `<a class="lockmore small" href="#/pricing">${LOCK}Props for this game are part of Premium</a>` : `<a class="more link" href="#" data-game="${g.id}">View ${esc(g.away)} @ ${esc(g.home)} Props</a>`) : ''}
+    ${recap ? `<a class="recap-go" href="#/${S.league}/game/${esc(g.id)}" aria-label="${esc(`Game recap: ${g.away} ${g.as}, ${g.home} ${g.hs}`)}">Game Recap<svg class="rc-chev" viewBox="0 0 8 12" aria-hidden="true"><path d="M1.5 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>` : ''}</div>`;
   }).join('')}</div>` : empty('No Games Scheduled', S.live.next ? `The next game is ${esc(S.live.next.matchup)} on ${esc(new Date(S.live.next.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))}. Games and odds show up here a few days before.` : 'Games and odds show up here a few days before they are played.')}`;
+  // Finished games that have left the slate: the last week, from the season's game log.
+  app.insertAdjacentHTML('beforeend', recentResults({ h: S.h, league: S.league, esc, logo, skip: shown }));
   app.querySelectorAll('a.more').forEach((a) => { a.onclick = (e) => { e.preventDefault(); S.board.game = a.dataset.game; S.board.source = 'book'; S.board.market = 'all'; S.board.side = 'all'; location.hash = `#/${S.league}/props`; }; });
+}
+
+// ---------- game recap ----------
+/** One finished game: the score, our calls, your picks, the box score and what it says for the next one. */
+async function viewRecap(id) {
+  const here = location.hash, key = `${S.meta?.generatedAt}|${A.access()?.tier || ''}`;
+  if (viewRecap.key !== key) {
+    if (!app.querySelector('.rc-page')) app.innerHTML = SKELETON;
+    let track = null, ok = true;
+    try { track = await D.loadTrack(); } catch { ok = false; }
+    if (location.hash !== here || S.view !== 'game') return;
+    Object.assign(viewRecap, { key: ok ? key : null, track, ok });
+  }
+  if (viewRecap.gid !== `${S.league}|${id}`) { viewRecap.gid = `${S.league}|${id}`; viewRecap.sort = {}; }
+  const free = isFree();
+  const title = renderRecap(app, { h: S.h, live: S.live, track: viewRecap.track, trackOk: viewRecap.ok, league: S.league, gameId: id, entries: free ? null : entryState(), free, sortState: viewRecap.sort,
+    esc, T, plural, logo, faceFor, playerHref, rankCell, lockPanel, LOCK, backHref: backTarget(), backLabel: backLabel(), when });
+  setTitle(title);
 }
 
 // ---------- defense vs position ----------

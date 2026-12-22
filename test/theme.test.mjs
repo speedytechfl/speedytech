@@ -53,6 +53,6 @@ test('theme: Day restates every Night colour except the ones that are the same o
 test('theme: no stylesheet or view names a colour outside the two theme blocks', () => {
   const b = blocks(), lit = /#[0-9a-f]{3,8}\b(?![^{}]*\{)|rgba?\(/gi;
   const rest = b.css.replace(b.night, '').replace(b.day, '').replace(/:root\[data-theme="day"\] \.top \{ --bg-top: (#\w+); \}/, (m, c) => { assert.equal(c, CHROME.day); return ''; });
-  for (const [name, text] of [['app.css', rest], ['account.css', file('views/account.css')], ['track.css', file('views/track.css')]]) assert.deepEqual(text.match(lit), null, name);
-  for (const v of ['app.js', 'views/account.js', 'views/admin.js', 'views/track.js', 'views/theme.js']) assert.deepEqual(file(v).match(/(?:fill|stroke|color|background)[=:]\s*["']?(?:#[0-9a-f]{3,8}\b|rgba?\()/gi), null, v);
+  for (const [name, text] of [['app.css', rest], ['account.css', file('views/account.css')], ['track.css', file('views/track.css')], ['recap.css', file('views/recap.css')]]) assert.deepEqual(text.match(lit), null, name);
+  for (const v of ['app.js', 'views/account.js', 'views/admin.js', 'views/track.js', 'views/theme.js', 'views/recap.js']) assert.deepEqual(file(v).match(/(?:fill|stroke|color|background)[=:]\s*["']?(?:#[0-9a-f]{3,8}\b|rgba?\()/gi), null, v);
 });
