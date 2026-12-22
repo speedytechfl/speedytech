@@ -127,3 +127,13 @@ table.rc-table:not(.rc-open) tr.rc-hid { display: none; }
   .rc-next { grid-template-columns: 1fr; } .rc-card { padding: var(--s3); } .rc-av { flex-direction: column; gap: var(--s1); } .rc-av .tag { min-width: 0; }
   .rc-results { grid-template-columns: 1fr; } .rc-key { display: block; margin: var(--s1) 0 0; }
 }
+
+/* Box score on phones and tablets: the two teams side by side as a switch, one team's tables at a time. */
+.rc-tsw { display: none; }
+@media (max-width: 1100px) {
+  .rc-tsw { display: flex; width: 100%; height: 48px; margin-bottom: var(--s3); }
+  .rc-tsw button { flex: 1 1 0; gap: var(--s2); font: 700 var(--fs-xl)/1 var(--display); letter-spacing: .04em; }
+  .rc-tsw button .logo { width: 24px; height: 24px; margin: 0; flex: none; }
+  .rc-tsw button b { font: 600 var(--fs-md)/1 var(--body); opacity: .75; }
+  .rc-boxes[data-team="0"] > .rc-bteam:nth-child(2), .rc-boxes[data-team="1"] > .rc-bteam:nth-child(1) { display: none; }
+}
