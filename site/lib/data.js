@@ -165,9 +165,25 @@ export function estimate(seasonStats, mkt) {
   return { est, base, edge: est - base, priced: Boolean(mkt) };
 }
 
+/**
+ * The team's next game: the slate's when it lists one that is not finished, otherwise the first
+ * game of `live.upcoming` (the schedule past the slate, e.g. next week's NFL game before ESPN
+ * turns the week over). An upcoming game has no odds, venue or weather: only who, where and when.
+ */
 export function nextGameFor(live, team) {
   const now = Date.now();
-  return live.slate.find((g) => (g.home === team || g.away === team) && g.state !== 'post' && Date.parse(g.date) > now - 5 * 3600000) || null;
+  return (live.slate || []).find((g) => (g.home === team || g.away === team) && g.state !== 'post' && Date.parse(g.date) > now - 5 * 3600000) || upcomingGameFor(live, team, now);
+}
+
+/** The team's first game after `after` in `live.upcoming`: { id, date, home, away, state: 'pre', upcoming: true } or null. */
+export function upcomingGameFor(live, team, after = Date.now()) {
+  let best = null, at = Infinity;
+  for (const g of live?.upcoming || []) {
+    if (!g || (g.home !== team && g.away !== team)) continue;
+    const t = Date.parse(g.date);
+    if (t > after && t < at) { best = g; at = t; }
+  }
+  return best ? { id: String(best.id), date: best.date, home: best.home, away: best.away, state: 'pre', upcoming: true } : null;
 }
 
 /** The slate game `team` plays at (about) `start`, or null. Pick'em feeds give a start time, not a game id. */
@@ -197,6 +213,8 @@ export function nightBefore(h, live, team, game) {
     if (g.id === game.id || (g.home !== team && g.away !== team) || /postpon|cancel/i.test(g.statusName || '')) continue;
     consider(g.date, g.state === 'post');
   }
+  // Past the slate (the night before a game that is itself only on the schedule): not played yet.
+  for (const g of live?.upcoming || []) if (g.id !== game.id && (g.home === team || g.away === team) && !live.gameById?.has(g.id)) consider(g.date, false);
   return prev && isNextDay(prev.date, game.date) ? { date: prev.date, played: prev.played } : null;
 }
 

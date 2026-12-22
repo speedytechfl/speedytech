@@ -99,6 +99,22 @@ export async function fetchSlate() {
   return { games: [...seen.values()].sort((x, y) => x.date.localeCompare(y.date)), next };
 }
 
+/**
+ * Every scheduled game that has not started, from now through `days` days ahead:
+ * [{ id, date, home, away }], soonest first, same ids and abbreviations as the slate. One request.
+ */
+export async function fetchUpcoming(teams, { days = 10, now = Date.now(), fetchJson = getJson } = {}) {
+  const d = await fetchJson(`${BASE}/schedule?sportId=1&startDate=${etDate(new Date(now))}&endDate=${etDate(new Date(now), days)}&hydrate=team`, { retries: 1 });
+  const seen = new Map();
+  for (const g of (d.dates || []).flatMap((x) => x.games || [])) {
+    const t = Date.parse(g.gameDate), home = g.teams?.home?.team?.abbreviation, away = g.teams?.away?.team?.abbreviation;
+    if (g.status?.abstractGameState !== 'Preview' || /postpon|cancel/i.test(g.status?.detailedState || '') || !'RFDLW'.includes(g.gameType)) continue;
+    if (!(t > now && t <= now + days * 86400000) || !teams[home] || !teams[away]) continue;
+    seen.set(String(g.gamePk), { id: String(g.gamePk), date: g.gameDate, home, away });
+  }
+  return [...seen.values()].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+}
+
 /** playerId -> current MLB team abbreviation (trades and signings since his last game). */
 export async function fetchCurrentTeams(season, teams) {
   const byId = Object.fromEntries(Object.values(teams).map((t) => [t.id, t.abbr]));

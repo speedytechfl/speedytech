@@ -68,6 +68,7 @@ T::test('data.php: live files are filtered for free visitors and whole for Premi
             T::ok(!str_contains($f['body'], '"gid":"' . $id . '"'), "$name: locked game $id has no line left");
         }
         T::ok($fj['slate'] === $src['slate'] && $fj['injuries'] === $src['injuries'], "$name: slate and injuries are whole for free visitors");
+        T::ok(($fj['upcoming'] ?? null) === ($src['upcoming'] ?? null), "$name: the upcoming schedule is the same for free visitors as in the file");
         if (count($src['lines']['lines']) > 0 && count($freeIds) < count($src['slate'])) {
             T::ok(strlen($f['body']) < strlen($p['body']) && count($fj['lines']['lines']) < count($src['lines']['lines']), "$name: the free answer is smaller");
         }
@@ -82,6 +83,8 @@ T::test('data.php: live files are filtered for free visitors and whole for Premi
     T::eq($fj['access'], ['tier' => 'free', 'freeGameIds' => Fixtures::FREE_1, 'lockedGameIds' => Fixtures::LOCKED_1], 'mlb fixture: free and locked games');
     T::eq($fj['lines']['lines'], array_values(array_map(static fn ($x) => $x[0], array_filter(Fixtures::bookLines(), static fn ($x) => in_array($x[1], Fixtures::FREE_1, true)))), 'mlb fixture: sportsbook lines of free games only');
     T::eq($fj['lines']['dfs'], array_values(array_map(static fn ($x) => $x[0], array_filter(Fixtures::appLines(), static fn ($x) => in_array($x[1], Fixtures::FREE_1, true)))), "mlb fixture: pick'em lines of free games only");
+    T::eq($fj['upcoming'] ?? null, Fixtures::upcoming(), 'mlb fixture: free visitors get the upcoming schedule (who plays whom, no lines)');
+    T::ok(array_intersect(array_column(Fixtures::upcoming(), 'id'), array_merge($fj['access']['freeGameIds'], $fj['access']['lockedGameIds'])) === [], 'mlb fixture: an upcoming game is not a free game');
     T::ok(!isset($fj['extraBoard']) && !isset($fj['lines']['altBoard']), 'mlb fixture: unknown keys are not passed to free visitors');
     $pj = json_decode($premium->get('/api/data.php?f=mlb-live')['body'], true);
     T::ok(isset($pj['extraBoard'], $pj['lines']['altBoard']) && count($pj['lines']['dfs']) === count(Fixtures::appLines()), 'mlb fixture: Premium gets everything');

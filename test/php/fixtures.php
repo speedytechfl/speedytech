@@ -97,11 +97,25 @@ final class Fixtures
         ];
     }
 
+    /**
+     * The schedule past the slate: who plays whom, nothing else. Free visitors get it whole.
+     * 8001 starts before every open slate game and 8002 is alone on its date: if the gate ever
+     * counted these as slate games, one of them would become a free game and FREE_1 would change.
+     */
+    public static function upcoming(): array
+    {
+        return [
+            ['id' => '8001', 'date' => '2026-07-10T16:00Z', 'home' => 'QQQ', 'away' => 'RRR'],
+            ['id' => '8002', 'date' => '2026-07-13T23:00Z', 'home' => 'AAA', 'away' => 'CCC'],
+        ];
+    }
+
     public static function live(): array
     {
         return [
             'league' => 'mlb', 'generatedAt' => '2026-07-10T12:00:00.000Z', 'state' => 'in-season', 'season' => '2026',
             'slate' => self::slate(),
+            'upcoming' => self::upcoming(),
             'next' => null,
             'injuries' => [
                 ['id' => 'pC', 'name' => 'Player C', 'team' => 'CCC', 'teamName' => 'C Team', 'pos' => '1B', 'status' => 'Out', 'date' => '2026-07-09T15:00Z', 'note' => 'Hamstring; "day-to-day" / résumé'],

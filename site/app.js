@@ -34,10 +34,15 @@ const proCon = (why) => `<span class="reasons"><span class="over">${tri(1)}${why
 const empty = (title, text = '') => `<div class="empty"><h3>${title}</h3>${text ? `<p>${text}</p>` : ''}</div>`;
 const SKELETON = '<div class="skeleton" aria-busy="true" aria-label="Loading"><i class="sk-title"></i><i class="sk-line"></i><i class="sk-bar"></i><i class="sk-block"></i></div>';
 // Times are shown in the viewer's own timezone, and say which one.
-const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+/** `far`: a game past the slate, up to 10 days off. A weekday alone would be ambiguous, so the date goes with it. */
+const FAR = { month: 'numeric', day: 'numeric' };
+const when = (iso, far = false) => new Date(iso).toLocaleString([], { weekday: 'short', ...(far ? FAR : {}), hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 const clock = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-/** A start time for a tight spot: the hour alone when the game is today, the weekday too when it is not. */
-const clockShort = (iso) => { const d = new Date(iso), away = d - Date.now(); return away > -8 * 3600e3 && away < 18 * 3600e3 ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : clock(iso); };
+/**
+ * A start time for a tight spot: the hour alone when the game is today, the weekday too when it is not.
+ * `far`: the date leads ("12/27 1:00 PM"), so that where the line is cut short it is the hour that goes.
+ */
+const clockShort = (iso, far = false) => { const d = new Date(iso), away = d - Date.now(), hm = () => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return far ? `${d.toLocaleDateString([], FAR)} ${hm()}` : away > -8 * 3600e3 && away < 18 * 3600e3 ? hm() : clock(iso); };
 const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 const minsAgo = (iso) => (iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)) : null);
 const ago = (iso) => { const m = minsAgo(iso); return m === null ? 'unknown' : m < 1 ? 'just now' : m < 90 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
@@ -73,7 +78,8 @@ function lockedIds() {
   return S.live._locked[1];
 }
 const NONE = new Set();
-const gameLocked = (g) => Boolean(g) && lockedIds().has(String(g.id));
+/** A game past the slate (nextGameFor's `upcoming`) is never a free game: for a free visitor it is locked like the rest. */
+const gameLocked = (g) => isFree() && A.gameIsLocked(S.live, g, lockedIds());
 /** The call to action for a visitor who is not premium, and the line under it. */
 function ctaRow() {
   const c = A.cta(A.me()), out = !A.user();
@@ -216,7 +222,7 @@ const ha = (home, opp) => `<span class="ha ${home ? 'h' : 'a'}"><i>${home ? 'HOM
 /** src = whose line this is ('book' or a pick'em app's name), so the chart can draw it in that platform's colour. */
 const playerHref = (p, m, line, src) => `#/${S.league || S.h?.league}/player/${p.group}/${p.id}/${m}${line !== undefined && line !== null ? `/${line}${src ? `/${encodeURIComponent(src)}` : ''}` : ''}`;
 const rowHref = (r) => playerHref(r.player, r.marketKey, r.line, r.app || (r.reference ? null : 'book'));
-const whoLine = (r, withLogo = true) => `${withLogo ? logo(r.player.t) : ''}${esc(r.player.t)}${r.player.p ? ` · ${esc(r.player.p)}` : ''}${r.opp ? ` · ${ha(r.isHome, r.opp)}` : ''}${r.game ? ` · ${esc(when(r.game.date))}` : ''}`;
+const whoLine = (r, withLogo = true) => `${withLogo ? logo(r.player.t) : ''}${esc(r.player.t)}${r.player.p ? ` · ${esc(r.player.p)}` : ''}${r.opp ? ` · ${ha(r.isHome, r.opp)}` : ''}${r.game ? ` · ${esc(when(r.game.date, r.game.upcoming))}` : ''}`;
 
 // ---------- routing ----------
 const firstMarket = (p) => S.h.cfg.markets.find((m) => m.group === p.group).key;
@@ -465,9 +471,13 @@ function viewBoard() {
   const appsNow = D.dfsApps(S.live), appName = appsNow.includes(S.app) ? S.app : appsNow[0];
   if (b.source === 'app' && !appName) b.source = 'book';
   let rows = b.source === 'app' ? D.appRows(S.h, S.live, appName) : b.source === 'book' ? D.bookRows(S.h, S.live) : D.referenceRows(S.h, S.live, b.market);
-  rows = rows.filter((r) => inSlot(r.game) && !gameLocked(r.game));
-  const baseEmpty = !rows.length;
-  const games = [...new Map(rows.filter((r) => r.game).map((r) => [r.game.id, r.game])).values()].sort((x, y) => x.date.localeCompare(y.date));
+  rows = rows.filter((r) => inSlot(r.game));
+  const beforeLock = rows.length;
+  rows = rows.filter((r) => !gameLocked(r.game));
+  const baseEmpty = !rows.length, lockedAway = beforeLock - rows.length;
+  // The game filter and the slate strip are the slate's games only. A row whose next game lies past
+  // the slate (All Players) still says who and when, but that game is not something to filter by.
+  const games = [...new Map(rows.filter((r) => r.game && !r.game.upcoming).map((r) => [r.game.id, r.game])).values()].sort((x, y) => x.date.localeCompare(y.date));
   const have = new Set(rows.map((r) => r.marketKey));
   // Kickoff windows: games that start at the same time, e.g. the Sunday 1:00 slate.
   const slates = [...games.reduce((m, g) => m.set(g.date, (m.get(g.date) || 0) + 1), new Map())].filter(([, n]) => n >= 2);
@@ -485,7 +495,7 @@ function viewBoard() {
   // What each game holds with the filters above: the numbers on the slate strip.
   const tally = new Map();
   for (const r of rows) {
-    if (!r.game || (stars && !b.q && !D.isStarRow(S.h, r)) || (b.market !== 'all' && r.marketKey !== b.market)) continue;
+    if (!r.game || r.game.upcoming || (stars && !b.q && !D.isStarRow(S.h, r)) || (b.market !== 'all' && r.marketKey !== b.market)) continue;
     const t = tally.get(r.game.id) || tally.set(r.game.id, { n: 0, leans: 0 }).get(r.game.id);
     t.n++; if (r.lean !== 'none') t.leans++;
   }
@@ -575,6 +585,7 @@ function viewBoard() {
     <th class="c c-add col-entry" data-tip="Add this pick to your pick'em entry">Add</th>
   </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(opts)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="note"><a href="#" id="more" class="link">Show All ${rows.length}</a></p>` : ''}`
     : free && baseEmpty && lockedIds().size && b.source !== 'ref' ? lockPanel(`Lines for ${plural(lockedIds().size, 'Game')} Are Locked`, `${A.freeGames(S.live).length ? 'The free game has no open lines right now: it has started, or its lines are not posted yet.' : 'There is no free game on the slate right now.'} Premium has the lines, leans and reasons for every game. All Players still shows everyone outside the locked games on a reference line.`)
+    : free && baseEmpty && lockedAway && b.source === 'ref' ? lockPanel('Every Next Game Is Part of Premium', `All Players measures each player against his next game, and none of those games is a free game right now. ${A.freeGames(S.live).length ? 'The free game is on the Sportsbook tab.' : 'A free game shows here when the next slate is posted.'} Player pages keep the full history, charts and game logs.`)
     : b.source === 'book' && !D.bookRows(S.h, S.live).length ? empty('No Sportsbook Lines Right Now', S.h.state === 'in-season' ? 'Lines appear here when the sportsbook posts them, usually the day before a game. All Players shows everyone on a reference line in the meantime.' : `The season is over. All Players shows the finished ${esc(S.h.season)} season on reference lines.`)
     : empty('No Props Match', EMPTYHINT)}
   ${rows.length ? sourceLine(b.source === 'app' ? ['stats', 'apps', 'inj'] : b.source === 'book' ? ['stats', 'book', 'inj'] : ['stats', 'inj']) : ''}`;
@@ -610,7 +621,7 @@ const miniCell = (w, r) => { const step = w.repeats ? null : D.heatStep(w.stats)
 /** The flags after a player's name: injury, roster status, role change, low-use games, a new quarterback. */
 const rowTags = (r) => `${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${r.player.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}`;
 /** One quiet line under the name: team, position, opponent, start time (in the viewer's own time zone). */
-const metaLine = (r) => `${logo(r.player.t)}${esc(r.player.t)}${r.player.p ? `<span class="pos"> ${esc(r.player.p)}</span>` : ''}${r.opp ? ha(r.isHome, r.opp) : ''}${r.game ? `<span class="gt">${esc(clockShort(r.game.date))}</span>` : ''}`;
+const metaLine = (r) => `${logo(r.player.t)}${esc(r.player.t)}${r.player.p ? `<span class="pos"> ${esc(r.player.p)}</span>` : ''}${r.opp ? ha(r.isHome, r.opp) : ''}${r.game ? `<span class="gt"${r.game.upcoming ? ` title="${esc(when(r.game.date, true))}"` : ''}>${esc(clockShort(r.game.date, r.game.upcoming))}</span>` : ''}`;
 const whoCell = (r) => `<div class="who">${face(r.player)}<div class="pn"><a href="${rowHref(r)}">${esc(r.player.n)}</a>${rowTags(r)}</div><span class="meta">${metaLine(r)}</span></div>`;
 /** The prop itself, the same block on the table and the cards: lean tag, line, stat, and what the line did. */
 function propCell(r, priced) {
@@ -912,9 +923,13 @@ function viewDefense(bucketArg) {
   const markets = cfg.markets.filter((m) => m.group === group && m.key !== 'min').filter((m) => { const a = mean(teams.map((t) => S.h.dvp[t].b[bucket][m.key]?.[0]).filter((v) => v !== undefined)); return a !== null && a >= m.min * 0.5; });
   const sortKey = viewDefense.sort || 'team';
   // Each team's next game, so the list can be narrowed to one game or one kickoff window.
-  const upcoming = S.live.slate.filter((g) => g.state === 'pre').sort((a, b) => a.date.localeCompare(b.date));
-  const nextGame = new Map(); for (const g of [...upcoming].reverse()) { nextGame.set(g.home, g); nextGame.set(g.away, g); }
-  const next = new Map([...nextGame].map(([t, g]) => [t, g.home === t ? `vs ${g.away}` : `@ ${g.home}`]));
+  const onSlate = S.live.slate.filter((g) => g.state === 'pre').sort((a, b) => a.date.localeCompare(b.date));
+  const nextGame = new Map(); for (const g of [...onSlate].reverse()) { nextGame.set(g.home, g); nextGame.set(g.away, g); }
+  // A team with nothing left on the slate: its next game from the schedule past it (no odds or venue, which this page does not use).
+  const past = new Map();
+  for (const t of allTeams) if (!nextGame.has(t)) { const g = D.nextGameFor(S.live, t); if (g?.upcoming) { nextGame.set(t, past.get(g.id) || g); past.set(g.id, nextGame.get(t)); } }
+  const upcoming = [...onSlate, ...past.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const next = new Map([...nextGame].map(([t, g]) => [t, `${g.home === t ? `vs ${g.away}` : `@ ${g.home}`}${g.upcoming ? ` · ${day(g.date)}` : ''}`]));
   if (viewDefense.game && !upcoming.some((g) => g.id === viewDefense.game)) viewDefense.game = null;
   const gameId = viewDefense.game || 'all', slotOn = slotNow() !== 'all';
   if (gameId !== 'all') teams = teams.filter((t) => nextGame.get(t)?.id === gameId);
@@ -925,7 +940,7 @@ function viewDefense(bucketArg) {
   app.innerHTML = `${stateBanner()}<div class="pagehead"><h1>${LEAGUES[S.league].name} Defense vs Position</h1><p class="key-line"><span>Allowed per game to ${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}</span><span><i class="sw o"></i>Generous</span><span><i class="sw u"></i>Tough</span><span>Rank 1 allows the least</span></p></div>
   ${slotBar()}
   <div class="controls"><div class="seg fill" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${cfg.dvp.buckets.length > 3 ? `<span class="wide">${esc(blabel(k))}</span><span class="narrow">${esc(k)}</span>` : esc(blabel(k))}</button>`).join('')}</div>
-    ${upcoming.length ? `<select id="dvg" aria-label="Game"><option value="all">All Games</option>${games.map((g) => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.away)} @ ${esc(g.home)} · ${esc(when(g.date))}</option>`).join('')}</select>` : ''}
+    ${upcoming.length ? `<select id="dvg" aria-label="Game"><option value="all">All Games</option>${games.map((g) => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.away)} @ ${esc(g.home)} · ${esc(when(g.date, g.upcoming))}</option>`).join('')}</select>` : ''}
     ${gameId !== 'all' || slotOn ? `<span class="count">${plural(teams.length, 'team')} playing ${gameId !== 'all' ? 'in this game' : 'in this window'}. Ranks are still out of all ${allTeams.length}.</span>` : ''}</div>
   ${teams.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky sort ${sortKey === 'team' ? 'sorted asc' : ''}" data-s="team">Team</th><th data-tip="Next opponent on the schedule">Next</th><th class="n">Games</th>${markets.map((m) => `<th class="n sort ${sortKey === m.key ? 'sorted' : ''}" data-s="${m.key}">${mlabel(m)}</th>`).join('')}</tr></thead><tbody>
   ${teams.map((t) => `<tr><td class="sticky">${logo(t)}<b>${esc(t)}</b></td><td class="muted small">${esc(next.get(t) || '–')}</td><td class="n">${S.h.dvp[t].gp}</td>${markets.map((m) => { const d = S.h.dvp[t].b[bucket][m.key]; return `<td class="n">${d ? `${d[0].toFixed(1)} ${rankCell(d, S.h.dvpTeams)}` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : allTeams.length ? empty('No Teams In This Window', 'No team has its next game in the window or game you picked. Choose All to see every defense.') : empty('No Games Played Yet', 'This fills in once the season has a few games.')}`;
@@ -997,6 +1012,8 @@ function gameBar(g, p, why, market) {
   const o = g.odds, home = g.home === p.t, opp = home ? g.away : g.home;
   const sp = (v) => (v > 0 ? `+${v}` : `${v}`);
   const mine = o && o.spread !== null && o.spread !== undefined ? (home ? o.spread : -o.spread) : null;
+  // A game past the slate carries no odds, venue or forecast yet: say so, and claim nothing about the roof.
+  const far = g.upcoming === true;
   const w = g.weather, indoors = g.indoor === true || S.league === 'nba';
   const rough = w && (/rain|snow|storm|wind|shower|sleet/i.test(w.text || '') || (w.temp !== null && w.temp !== undefined && w.temp <= 25));
   const wf = why?.list?.find((x) => x.key === 'weather') || null, stat = market ? mlabel(market) : 'this stat';
@@ -1008,10 +1025,10 @@ function gameBar(g, p, why, market) {
   const cell = (label, value, cls = '', tip = '', sub = '') => `<div class="gb-c"${tip ? ` data-tip="${esc(tip)}"` : ''}><label>${label}</label><b class="${cls}">${value}</b>${sub}</div>`;
   return `<div class="gamebar">
     ${cell('Next Game', `${logo(p.t)}<span class="${home ? 'home' : 'away'}">${home ? 'vs' : '@'}</span> ${logo(opp)}${esc(opp)}`, '', `${esc(g.away)} at ${esc(g.home)}${g.venue ? `, ${g.venue}` : ''}`)}
-    ${cell('Kickoff', esc(when(g.date))).replace('Kickoff', S.league === 'nfl' ? 'Kickoff' : S.league === 'nba' ? 'Tip-Off' : 'First Pitch')}
+    ${cell('Kickoff', esc(far ? clockShort(g.date, true) : when(g.date)), '', far ? esc(when(g.date, true)) : '').replace('Kickoff', S.league === 'nfl' ? 'Kickoff' : S.league === 'nba' ? 'Tip-Off' : 'First Pitch')}
     ${cell('Spread', mine === null ? '–' : `${esc(p.t)} ${sp(mine)}`, '', mine === null ? 'No spread posted yet.' : `${p.t} ${mine < 0 ? `favored by ${-mine}` : mine > 0 ? `underdogs by ${mine}` : 'in a pick’em game'}. A wide spread raises the chance starters sit late.`)}
     ${cell('Game Total', o?.total ?? '–', '', o?.total ? 'The sportsbook’s over/under for both teams’ combined points. Background only: it is not a reason for either side of a player prop.' : 'No total posted yet.')}
-    ${cell(indoors ? 'Venue' : 'Weather · Outdoors', esc(wText), rough ? 'warn' : '', wTip, `<span class="gb-s ${fCls}">${esc(factor)}</span>`)}
+    ${far && !indoors ? cell('Weather', 'No Forecast Yet', '', 'The venue and the forecast are posted with the slate, a few days before the game.', '<span class="gb-s muted">Forecast Pending</span>') : cell(indoors ? 'Venue' : 'Weather · Outdoors', esc(wText), rough ? 'warn' : '', wTip, `<span class="gb-s ${fCls}">${esc(factor)}</span>`)}
   </div>`;
 }
 
@@ -1086,7 +1103,7 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const winLabel = [st.vs ? `vs ${opp}` : st.split !== 'all' ? `${T(st.split)} games` : st.range === 'all' ? 'This season' : `Last ${Math.min(st.range, shown.length || st.range)} games`, mateOff ? `without ${mateOff.mate.n}` : '', st.script !== 'all' ? (st.script === 'blow' ? 'blowouts' : 'close games') : '', st.full ? 'full games' : '', st.qb ? `with ${qb.p.n}` : ''].filter(Boolean).join(' · ');
   const headline = hN ? `<span class="${hSide}">${T(hSide)} ${line}</span> in ${hHits} of ${!narrowed && st.range !== 'all' ? `last ${hN}` : plural(hN, 'game')}` : `${mlabel(market)} · Line ${line}`;
   app.innerHTML = `<div class="ptop"><a class="backlink" href="${backTarget()}" data-back>${esc(backLabel())}</a><div class="phead">${shotBox(p)}<div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
-    <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div></div>
+    <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date, game.upcoming))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div></div>
   ${gameBar(game, p, why, market)}
   <div class="statrow" id="statrow" role="group" aria-label="Stat">${markets.map((m) => `<button type="button" class="${m.key === market.key ? 'on' : ''}" data-m="${m.key}" aria-pressed="${m.key === market.key}">${mlabel(m)}</button>`).join('')}</div>
   <div class="pgrid">

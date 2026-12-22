@@ -289,6 +289,87 @@ export async function fetchSlate(league, season, teams) {
   return [...out.values()].sort((x, y) => x.date.localeCompare(y.date));
 }
 
+// ---- upcoming schedule (beyond the slate) ----------------------------------
+
+/**
+ * The schedule units past the slate that overlap now..now+days: NFL weeks other than the one the
+ * current scoreboard shows, NBA days after the slate's last day. ESPN's scoreboard refuses a
+ * date range here ("dates=A-B" answers 400), so the units are the ones the rest of this file asks for.
+ */
+export function upcomingUnits(league, cur, now = Date.now(), days = 10) {
+  const lg = cur?.leagues?.[0];
+  if (!lg) return [];
+  const units = [];
+  if (lg.calendarType === 'day') {
+    const listed = new Set((Array.isArray(lg.calendar) ? lg.calendar : []).map((iso) => String(iso).slice(0, 10)));
+    for (let o = 3; o <= days; o++) { // the slate already covers days -1..2
+      const iso = etDate(new Date(now), o), key = iso.replace(/-/g, '');
+      if (listed.size && !listed.has(iso)) continue; // no games that day
+      units.push({ key, query: `scoreboard?dates=${key}&limit=200` });
+    }
+  } else {
+    const year = lg.season?.year, curType = Number(cur.season?.type), curWeek = Number(cur.week?.number);
+    for (const block of Array.isArray(lg.calendar) ? lg.calendar : []) {
+      const t = Number(block.value);
+      if (!COUNTED_TYPES.has(t)) continue;
+      for (const e of block.entries || []) {
+        if (Date.parse(e.endDate) <= now || Date.parse(e.startDate) > now + days * DAY) continue;
+        if (t === curType && Number(e.value) === curWeek) continue; // that week is the slate
+        units.push({ key: `${year}-${t}-${e.value}`, query: `scoreboard?dates=${year}&seasontype=${t}&week=${e.value}&limit=200` });
+      }
+    }
+  }
+  return units;
+}
+
+/**
+ * Every scheduled game that has not started, from now through `days` days ahead: [{ id, date, home, away }],
+ * soonest first, same ids and team abbreviations as the slate. The slate's own games cost nothing;
+ * what lies past it (the NFL's next week while ESPN still shows the one that just ended, NBA days 3+)
+ * is kept in <cache>/<league>/upcoming-v1.json and refreshed at most `maxFetch` units per run, the
+ * missing and the oldest first, each one every `maxAgeMs`. A failed request keeps what the cache holds.
+ * Returns { games, requests, failed, pending } (pending: units not downloaded yet, e.g. after a lost cache).
+ */
+export async function fetchUpcoming(league, season, teams, slate, cacheDir, { days = 10, now = Date.now(), maxFetch = 2, maxAgeMs = 6 * 3600 * 1000, fetchJson = getJson } = {}) {
+  const path = join(cacheDir, league, 'upcoming-v1.json');
+  const cache = (await readJson(path)) || {};
+  const units = upcomingUnits(league, season?.currentScoreboard, now, days);
+  const at = (u) => cache[u.key]?.at || 0;
+  const due = units.filter((u) => now - at(u) > maxAgeMs).map((u, i) => [u, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map((x) => x[0]).slice(0, Math.max(0, maxFetch));
+  let requests = 0, failed = 0, dirty = false;
+  await pool(due, 2, async (u) => {
+    requests++;
+    try {
+      const d = await fetchJson(url(league, u.query), { retries: 1 });
+      const events = (d.events || []).map((ev) => normalizeEvent(ev, teams)).filter(Boolean).map((g) => ({ id: g.id, date: g.date, home: g.home, away: g.away, state: g.state, type: g.type, statusName: g.statusName }));
+      // An empty answer is not trusted over a list we already hold: ask again in half the usual time.
+      cache[u.key] = !events.length && cache[u.key]?.events?.length ? { ...cache[u.key], at: now - maxAgeMs / 2 } : { at: now, events };
+      dirty = true;
+    } catch { failed++; }
+  });
+  const wanted = new Set(units.map((u) => u.key));
+  for (const k of Object.keys(cache)) if (!wanted.has(k)) { delete cache[k]; dirty = true; }
+  if (dirty) await writeJson(path, cache);
+  const games = upcomingList([...(slate || []), ...units.flatMap((u) => cache[u.key]?.events || [])], now, days);
+  return { games, requests, failed, pending: units.filter((u) => !cache[u.key]).length };
+}
+
+/**
+ * Normalized games -> the published list: not started, counted, inside the window. One entry per id,
+ * and the first mention decides (the slate goes first: a game it shows as started is not listed
+ * from an older cached copy that still calls it scheduled).
+ */
+export function upcomingList(games, now = Date.now(), days = 10) {
+  const seen = new Map();
+  for (const g of games) {
+    if (!g || seen.has(String(g.id))) continue;
+    const t = Date.parse(g.date);
+    const ok = g.state === 'pre' && COUNTED_TYPES.has(Number(g.type)) && !/postpon|cancel/i.test(g.statusName || '') && t > now && t <= now + days * DAY && g.home && g.away;
+    seen.set(String(g.id), ok ? { id: String(g.id), date: g.date, home: g.home, away: g.away } : null);
+  }
+  return [...seen.values()].filter(Boolean).sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+}
+
 /**
  * Current rosters: athleteId -> position and athleteId -> team.
  * Players who are on no roster (released, retired) keep their last known

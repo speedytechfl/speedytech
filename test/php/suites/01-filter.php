@@ -66,15 +66,27 @@ T::test('free filter on the hand-made slate: only lines of free games survive (b
         T::eq($got['lines']['dfs'], $wantApp, "n=$n pick'em lines kept");
         T::ok(count($wantBook) > 0 && count($wantBook) < count($src['lines']['lines']), "n=$n some book lines kept, some removed");
         T::ok(count($wantApp) > 0 && count($wantApp) < count($src['lines']['dfs']), "n=$n some app lines kept, some removed");
-        foreach (['league', 'generatedAt', 'state', 'season', 'slate', 'next', 'injuries'] as $k) {
+        foreach (['league', 'generatedAt', 'state', 'season', 'slate', 'upcoming', 'next', 'injuries'] as $k) {
             T::eq($got[$k], $src[$k], "n=$n $k untouched");
         }
         foreach (['sources', 'updatedAt', 'oddsApi', 'check'] as $k) {
             T::eq($got['lines'][$k], $src['lines'][$k], "n=$n lines.$k untouched");
         }
         T::ok(!array_key_exists('extraBoard', $got) && !array_key_exists('altBoard', $got['lines']), "n=$n keys the gate does not know are not passed on");
-        T::eq(array_keys($got), ['league', 'generatedAt', 'state', 'season', 'slate', 'next', 'injuries', 'lines', 'access'], "n=$n key order");
+        T::eq(array_keys($got), ['league', 'generatedAt', 'state', 'season', 'slate', 'upcoming', 'next', 'injuries', 'lines', 'access'], "n=$n key order");
+        // The schedule past the slate is passed on, and that is all it does: its games are never free games.
+        T::eq($got['upcoming'], Fixtures::upcoming(), "n=$n upcoming is whole for free visitors");
+        T::ok(array_intersect(array_column(Fixtures::upcoming(), 'id'), array_merge($freeIds, $lockedIds)) === [], "n=$n an upcoming game is neither a free game nor a locked slate game");
     }
+    // A line that names an upcoming game (not on the slate) is not tied to a free game, so it goes.
+    $far = $decodeObj(['league' => 'mlb', 'slate' => [], 'upcoming' => Fixtures::upcoming(), 'injuries' => [],
+        'lines' => ['lines' => [['gid' => '8001', 'pid' => 'pA', 'line' => 1.5]], 'dfs' => [['pid' => 'pA', 'start' => '2026-07-10T16:00Z', 'teams' => ['QQQ', 'RRR'], 'apps' => []]]]]);
+    [$out, $freeIds] = ssp_filter_live($far, 1, $fixtureTeams);
+    T::eq([$freeIds, $out->lines->lines, $out->lines->dfs], [[], [], []], 'only upcoming games: no free game, no lines');
+    T::eq(json_decode(json_encode($out->upcoming), true), Fixtures::upcoming(), 'only upcoming games: the list itself still arrives');
+    // A file written before the key existed has no upcoming key afterwards either.
+    [$out] = ssp_filter_live($decodeObj(['league' => 'mlb', 'slate' => [], 'injuries' => [], 'lines' => ['lines' => [], 'dfs' => []]]), 1, $fixtureTeams);
+    T::ok(!property_exists($out, 'upcoming'), 'no upcoming key in, none out');
     [$out] = ssp_filter_live($decodeObj(Fixtures::live()), 0, $fixtureTeams);
     T::eq(count($out->lines->lines) + count($out->lines->dfs), 0, 'no free games: no lines at all');
 });

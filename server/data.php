@@ -9,6 +9,7 @@ declare(strict_types=1);
  *   meta, nfl, nba, mlb          the same for everyone
  *   <league>-live                Premium: the file plus "access". Free: prop lines only for the
  *                                free game(s); the slate, injuries, weather and game odds stay.
+ *                                "upcoming" (who plays whom in the next 10 days: schedule only) stays too.
  *   linehist                     Premium: the file. Free: the same shape, emptied, "locked": true.
  *   track                        Premium: the file plus "access". Free: every graded pick and all
  *                                the totals, but no pick that is still open unless its game is a
@@ -26,9 +27,9 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && @realpath((strin
 
 const SSP_DATA_NAMES = ['meta', 'track', 'linehist', 'nfl', 'nba', 'mlb', 'nfl-live', 'nba-live', 'mlb-live'];
 /** Bump when the free filter changes, so cached results from the old rules are not reused. */
-const SSP_FILTER_VERSION = 2;
+const SSP_FILTER_VERSION = 3;
 /** Top-level keys of <league>-live.json that free visitors get (lines is filtered, the rest copied). */
-const SSP_LIVE_KEYS = ['league', 'generatedAt', 'state', 'season', 'slate', 'next', 'injuries', 'lines'];
+const SSP_LIVE_KEYS = ['league', 'generatedAt', 'state', 'season', 'slate', 'upcoming', 'next', 'injuries', 'lines'];
 /** Keys under "lines" that hold no per-player line and are copied as they are. */
 const SSP_LINES_META_KEYS = ['sources', 'updatedAt', 'oddsApi', 'check'];
 /** Top-level keys of track.json that free visitors get (plays and entries are filtered, the rest copied). */

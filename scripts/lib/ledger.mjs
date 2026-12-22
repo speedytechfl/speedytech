@@ -116,6 +116,8 @@ export function checkLeague(league, history, live) {
   if (!live || typeof live !== 'object') out.push(`${league}-live.json is missing or unreadable`);
   else {
     if (!Array.isArray(live.slate)) out.push(`${league}-live.json has no slate list`);
+    // Absent in files written before the key existed; when present it must be a list.
+    if (live.upcoming !== undefined && !Array.isArray(live.upcoming)) out.push(`${league}-live.json has an unreadable upcoming list`);
     if (!Array.isArray(live.injuries)) out.push(`${league}-live.json has no injuries list`);
     if (!live.lines || !Array.isArray(live.lines.lines) || !Array.isArray(live.lines.dfs)) out.push(`${league}-live.json has no lines lists`);
   }

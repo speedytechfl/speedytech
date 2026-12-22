@@ -187,6 +187,18 @@ export function lockedGames(live) {
   for (const id of free) out.delete(id);
   return out;
 }
+/**
+ * Is this game withheld from a free visitor? `locked` is lockedGames(live).
+ * A game that is only on the schedule past the slate (`upcoming: true`, see nextGameFor) has no
+ * sportsbook lines yet, so its rows are reference-line research, which free visitors could already
+ * see for players with no game on the slate. It is not locked; it becomes a slate game (free or
+ * locked) once the slate reaches it.
+ */
+export function gameIsLocked(live, game, locked = lockedGames(live)) {
+  if (!game) return false;
+  if (game.upcoming) return false;
+  return locked.has(String(game.id));
+}
 /** The free games that are still on the slate, soonest first. */
 export function freeGames(live) {
   const ids = new Set((live?.access?.freeGameIds || []).map(String));

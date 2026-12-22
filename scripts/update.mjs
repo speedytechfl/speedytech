@@ -100,7 +100,10 @@ async function runEspnLeague(league) {
   season.state = seasonState(games, slate);
   const history = buildHistory(league, { season, teams, games, positions: league === 'nfl' ? rosters.pos : null, currentTeams: rosters.team, rosterStatus: rosters.status, missing });
   const injuries = await espn.fetchInjuries(league).catch((e) => { log(`  ! ${league} injuries: ${e.message}`); return []; });
-  return { history, live: { slate, next: null, injuries }, fetched, failed, listed: list.length };
+  // Who plays whom over the next 10 days, past the slate too (the NFL slate is one week). Never fails the run.
+  const up = await espn.fetchUpcoming(league, season, teams, slate, CACHE).catch((e) => { log(`  ! ${league} upcoming games: ${e.message}`); return { games: [], requests: 0, failed: 0, pending: 0 }; });
+  if (up.failed || up.pending) log(`  ${league} upcoming games: ${up.failed} of ${up.requests} request(s) failed, ${up.pending} schedule unit(s) still to download (two per run)`);
+  return { history, live: { slate, upcoming: up.games, next: null, injuries }, fetched, failed, listed: list.length };
 }
 
 async function runMlb() {
@@ -127,7 +130,8 @@ async function runMlb() {
   const idByName = new Map();
   for (const grp of Object.values(history.groups)) for (const p of grp.players) idByName.set(`${p.t}|${normName(p.n)}`, p.id);
   for (const i of injuries) { i.team = nameToAbbr[normName(i.teamName)] || null; i.id = idByName.get(`${i.team}|${normName(i.name)}`) || null; }
-  return { history, live: { slate, next, injuries }, fetched, failed, listed: list.length };
+  const ahead = await mlb.fetchUpcoming(teams).catch((e) => { log(`  ! mlb upcoming games: ${e.message}`); return []; });
+  return { history, live: { slate, upcoming: ahead, next, injuries }, fetched, failed, listed: list.length };
 }
 
 /** The slate game these teams play at (about) this time: its id, or null. */
@@ -194,7 +198,7 @@ async function main() {
         lastGame: last.d, slate: r.live.slate.length, injuries: r.live.injuries.length, propLines: lines.lines.length,
       };
       okCount++;
-      log(`${league}: ${r.history.games.length}/${r.listed} games (${r.fetched} downloaded, ${r.failed} missing), ${meta.leagues[league].players} players, slate ${r.live.slate.length}, injuries ${r.live.injuries.length}, lines ${lines.lines.length} — ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      log(`${league}: ${r.history.games.length}/${r.listed} games (${r.fetched} downloaded, ${r.failed} missing), ${meta.leagues[league].players} players, slate ${r.live.slate.length}, upcoming ${r.live.upcoming.length}, injuries ${r.live.injuries.length}, lines ${lines.lines.length} — ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
       // Keep the previous good files for this league; just record the failure.
       meta.leagues[league] = { ...(meta.leagues[league] || {}), ok: false, error: redact(String(err.message || err)), failedAt: new Date().toISOString() };

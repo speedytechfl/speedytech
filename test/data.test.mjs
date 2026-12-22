@@ -137,6 +137,12 @@ test('back-to-back: counted by the calendar, and when the night-before game is s
   // A postponed game the night before was never played.
   assert.equal(D.nightBefore(h, liveOf({ slate: [{ ...tonight, state: 'post', statusName: 'STATUS_POSTPONED' }, tomorrow] }), 'AAA', tomorrow), null);
 
+  // Both nights lie past the slate (All Players, days ahead): the schedule list answers.
+  const far = [{ id: 'u1', home: 'DDD', away: 'AAA', date: '2026-12-27T00:00Z' }, { id: 'u2', home: 'AAA', away: 'CCC', date: '2026-12-28T00:00Z' }, { id: 'u3', home: 'AAA', away: 'EEE', date: '2026-12-31T00:00Z' }];
+  assert.deepEqual(D.nightBefore(h, liveOf({ upcoming: far }), 'AAA', { ...far[1], state: 'pre', upcoming: true }), { date: far[0].date, played: false });
+  assert.equal(D.nightBefore(h, liveOf({ upcoming: far }), 'AAA', { ...far[2], state: 'pre', upcoming: true }), null);
+  assert.equal(D.nightBefore(h, liveOf({ upcoming: far }), 'AAA', { ...far[0], state: 'pre', upcoming: true }), null, 'a game is not its own night before');
+
   // 10:30 PM ET, then noon ET two days later: a day off in between.
   h = nba(tenGames({ d: '2026-12-19T03:30Z', h: 'AAA', a: 'BBB' }), guard);
   assert.equal(D.nightBefore(h, liveOf(), 'AAA', { id: 'x', home: 'AAA', away: 'CCC', date: '2026-12-20T17:00Z' }), null);

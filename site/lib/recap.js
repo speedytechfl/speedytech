@@ -2,7 +2,7 @@
 // entries and each player's season. Pure functions: no DOM, no network, nothing predicted.
 // `h` is a history object as loadHistory builds it; `live` a live file as loadLive builds it.
 import { marketValue, bucketOf, statsFor } from './markets.js';
-import { participationOf, lowUsageGames } from './data.js';
+import { participationOf, lowUsageGames, upcomingGameFor } from './data.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -221,12 +221,18 @@ export function boxScore(h, gi, { lines = null } = {}) {
 }
 
 // ---------- for next week ----------
-/** The team's next game still to be played after `afterIso`, from the slate: { id, opp, home, date } or null. */
+/**
+ * The team's next game still to be played after `afterIso`: { id, opp, home, date } or null.
+ * From the slate; when the slate has none (the NFL slate is the week that just ended until ESPN
+ * turns it over), from the schedule past it, marked `upcoming: true`.
+ */
 export function nextOpponent(live, team, afterIso) {
   const after = Date.parse(afterIso);
   const g = (live?.slate || []).filter((x) => (x.home === team || x.away === team) && x.state !== 'post' && Date.parse(x.date) > after && !/postpon|cancel/i.test(x.statusName || ''))
     .sort((a, b) => a.date.localeCompare(b.date))[0];
-  return g ? { id: g.id, opp: g.home === team ? g.away : g.home, home: g.home === team, date: g.date } : null;
+  if (g) return { id: g.id, opp: g.home === team ? g.away : g.home, home: g.home === team, date: g.date };
+  const u = upcomingGameFor(live, team, after);
+  return u ? { id: u.id, opp: u.home === team ? u.away : u.home, home: u.home === team, date: u.date, upcoming: true } : null;
 }
 
 // Usage first, then production: the stats a prop is posted on, one stat per market.
