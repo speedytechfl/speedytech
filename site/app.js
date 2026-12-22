@@ -1,6 +1,6 @@
 import { LEAGUES, LEAGUE_KEYS, bucketOf, marketsFor, statsFor } from './lib/markets.js';
 import { rateGame } from './lib/gamerate.js';
-import { renderTrack, PLAYS, breakEven } from './views/track.js';
+import { renderTrack, PLAYS, breakEven, accuracyClass } from './views/track.js';
 import * as D from './lib/data.js';
 import { addLeg, entryProblems, correlationNotes, exportEntries, entriesMarkdown, ENTRY_SIZE } from './lib/entry.js';
 import { americanToImplied, americanToDecimal, probToAmerican, devigTwoWay, expectedValue, mean } from './lib/edge.js';
@@ -33,22 +33,26 @@ const SKELETON = '<div class="skeleton" aria-busy="true" aria-label="Loading"><i
 // Times are shown in the viewer's own timezone, and say which one.
 const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 const clock = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+/** A start time for a tight spot: the hour alone when the game is today, the weekday too when it is not. */
+const clockShort = (iso) => { const d = new Date(iso), away = d - Date.now(); return away > -8 * 3600e3 && away < 18 * 3600e3 ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : clock(iso); };
 const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 const minsAgo = (iso) => (iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)) : null);
 const ago = (iso) => { const m = minsAgo(iso); return m === null ? 'unknown' : m < 1 ? 'just now' : m < 90 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
 // Each platform keeps one colour: its badge, its chip and its line on the charts. Sportsbook prices are teal.
-const APP_STYLE = { PrizePicks: ['#a855f7', 'PP'], ParlayPlay: ['#fde047', 'PL'], Underdog: ['#fb923c', 'UD'], 'DraftKings Pick6': ['#a3e635', 'P6'] };
-const BOOK_COLOR = '#22d3ee';
-const appStyle = (name) => APP_STYLE[name] || ['#e5e5e5', String(name).slice(0, 2).toUpperCase()];
+const APP_STYLE = { PrizePicks: ['var(--app-pp)', 'PP'], ParlayPlay: ['var(--app-pl)', 'PL'], Underdog: ['var(--app-ud)', 'UD'], 'DraftKings Pick6': ['var(--app-p6)', 'P6'] };
+const BOOK_COLOR = 'var(--money)';
+const appStyle = (name) => APP_STYLE[name] || ['var(--app-other)', String(name).slice(0, 2).toUpperCase()];
 const appBadge = (name) => { const [c, t] = appStyle(name); return `<i class="appb" style="--ac:${c}">${t}</i>`; };
 const appShort = (name) => String(name).replace('DraftKings ', '');
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
-const S = { meta: null, league: null, view: null, h: null, live: null, render: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'pop', dir: -1, limit: 250, win: store.get('win', 'l10'), minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), slot: store.get('slot', 'all'), app: store.get('app', 'PrizePicks'), play: store.get('play', 'flex6'), theirs: store.get('theirs', {}) };
+const S = { meta: null, league: null, view: null, h: null, live: null, render: null, board: { source: 'book', market: 'all', game: 'all', side: 'all', q: '', sort: 'steady', dir: -1, limit: 250, minG: 0, strong: false, healthy: false }, entries: store.get('entries', {}), pop: store.get('pop', 'stars'), simple: store.get('simple', true), slot: store.get('slot', 'all'), app: store.get('app', 'PrizePicks'), play: store.get('play', 'flex6'), theirs: store.get('theirs', {}) };
 // Ordered by what people check first when they decide. Calculators and How It Works are reference pages.
 const VIEWS = [['props', 'Props Board'], ['pickem', "Pick'em Edge"], ['injuries', 'Injuries'], ['games', 'Games & Odds'], ['defense', 'Defense vs Position'], ['track', 'Track Record']];
 const MORE = [['tools', 'Calculators'], ['about', 'How It Works']];
 const PHONE = window.matchMedia('(max-width: 700px)');
+// The board's table header pins under the site header, so the stylesheet needs that header's height.
+{ const bar = $('.chrome'), set = () => document.documentElement.style.setProperty('--chrome-h', `${bar.offsetHeight}px`); new ResizeObserver(set).observe(bar); set(); }
 
 // ---------- plans ----------
 // Only with the accounts backend, and only for visitors who are not premium. In static mode
@@ -128,30 +132,40 @@ function freshness() {
 
 // ---------- small render helpers ----------
 const shotUrl = (p) => (S.league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${p.id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${S.league}/players/full/${p.id}.png`);
-/** A small round player photo. Tries a light thumbnail first, then the full photo, then goes away. */
-const faceFor = (league, id) => {
+const initials = (n) => String(n || '').split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+/**
+ * A player photo in a box that keeps its size, so nothing moves when the photo arrives:
+ * a light thumbnail first, then the full photo, and his initials when neither loads.
+ */
+const faceFor = (league, id, name = '', cls = '') => {
   if (!id || !league) return '';
   const full = league === 'mlb' ? `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${id}/headshot/67/current` : `https://a.espncdn.com/i/headshots/${league}/players/full/${id}.png`;
   const thumb = league === 'mlb' ? full.replace('w_180', 'w_96') : `https://a.espncdn.com/combiner/i?img=/i/headshots/${league}/players/full/${id}.png&w=96&h=70`;
-  return `<img class="face" src="${esc(thumb)}" data-full="${esc(full)}" alt="" loading="lazy" decoding="async" onerror="if(this.dataset.full){this.src=this.dataset.full;delete this.dataset.full}else{this.remove()}">`;
+  return `<span class="face${cls ? ` ${cls}` : ''}" data-i="${esc(initials(name))}"><img src="${esc(thumb)}" data-full="${esc(full)}" alt="" loading="lazy" decoding="async" onerror="if(this.dataset.full){this.src=this.dataset.full;delete this.dataset.full}else{this.remove()}"></span>`;
 };
-const face = (p) => faceFor(S.league, p?.id);
-const logo = (t) => (S.h.teams[t]?.logo ? `<img class="logo" src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" onerror="this.remove()">` : '');
+const face = (p, cls = '') => faceFor(S.league, p?.id, p?.n, cls);
+/** The full headshot in a reserved box: the player page and the Strongest Cases cards. */
+const shotBox = (p, cls = 'shot') => `<span class="face ${cls}" data-i="${esc(initials(p.n))}"><img src="${esc(shotUrl(p))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
+/** A team logo in a reserved box. When it does not load, a chip in the team's colour stands in. */
+const logo = (t) => (S.h.teams[t]?.logo ? `<i class="logo" style="--tc:#${esc(S.h.teams[t].color || '3a3a3a')}"><img src="${esc(S.h.teams[t].logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></i>` : '');
 const mlabel = (m) => esc(T(m.label));
-/** Over rate for a sample. Samples under three games are shown plainly, without colour, and sort last. */
+/**
+ * One hit-rate cell, the same everywhere: the over rate large, hits over games small, on a
+ * five-step heat tint (D.heatStep). Under three games there is no colour and no percentage.
+ */
+const HEAT = { 2: 's2', 1: 's1', 0: 's0', '-1': 'sm1', '-2': 'sm2' };
 function hrCell(st) {
   if (!st || st.rate === null) return '<span class="hr h-na">–</span>';
-  const r = st.rate, n = st.hits + st.misses;
-  if (n < 3) return `<span class="hr h-thin" data-tip="Only ${plural(n, 'game')}. Too few to read anything into.">${st.hits}/${n}<small>${plural(n, 'game')}</small></span>`;
-  const c = r >= 0.75 ? 'g3' : r >= 0.62 ? 'g2' : r > 0.52 ? 'g1' : r >= 0.48 ? '' : r >= 0.38 ? 'r1' : r >= 0.25 ? 'r2' : 'r3';
-  return `<span class="hr ${c ? `h-${c}` : ''}">${Math.round(r * 100)}%<small>${st.hits}/${n}</small></span>`;
+  const n = st.hits + st.misses, step = D.heatStep(st);
+  if (step === null) return `<span class="hr h-na" data-tip="Over in ${st.hits} of ${plural(n, 'game')}. Too few to read anything into.">–<small>${st.hits}/${n}</small></span>`;
+  return `<span class="hr ${HEAT[step]}"><b>${Math.round(st.rate * 100)}<i>%</i></b><small>${st.hits}/${n}</small></span>`;
 }
 const rateKey = (st) => (st && st.rate !== null && st.hits + st.misses >= 3 ? st.rate : null);
 function rankCell(d, n) {
   if (!d) return '<span class="faint">–</span>';
   const q = (d[1] - 1) / Math.max(1, n - 1); // 0 = stingiest, 1 = most generous
-  const c = q >= 0.8 ? 'g3' : q >= 0.6 ? 'g1' : q <= 0.2 ? 'r3' : q <= 0.4 ? 'r1' : '';
-  return `<span class="rank ${c ? `h-${c}` : ''}" data-tip="Allows ${d[0]} per game. Ranked ${d[1]} of ${n}, where 1 allows the least.">${d[1]}</span>`;
+  const c = q >= 0.8 ? 's2' : q >= 0.6 ? 's1' : q <= 0.2 ? 'sm2' : q <= 0.4 ? 'sm1' : '';
+  return `<span class="rank ${c}" data-tip="Allows ${d[0]} per game. Ranked ${d[1]} of ${n}, where 1 allows the least.">${d[1]}</span>`;
 }
 /** His record at a line, said for the side in question: "Under 2.5 in 9 of 13". */
 const recordFor = (side, st, line) => `${side === 'under' ? 'Under' : 'Over'} ${line} in ${side === 'under' ? st.misses : st.hits} of ${st.hits + st.misses}`;
@@ -169,8 +183,9 @@ function leanTag(r) {
   return `<span class="tag ${r.lean === 'over' ? 'o' : 'u'}" data-tip="${esc(`Every reason weighed together: ${count}. ${recordFor(r.lean, r.rec, r.line)}${r.lowN ? ' full games' : ''} this season.${against ? ' The season record alone points the other way; the other reasons outweigh it.' : ''}`)}">${r.lean}</span>`;
 }
 const lowTag = (r) => (r.lowN ? ` <span class="tag ref" data-tip="${esc(`${r.lowGames.map((x) => `${x.date} vs ${x.opp}: ${x.note.replace('Low-usage game: ', '')}`).join(' ')} The hit-rate columns count every game. The lean leaves ${r.lowN > 1 ? 'these' : 'this one'} out: over in ${r.rec.hits} of ${r.rec.hits + r.rec.misses} full games.`)}">${r.lowN} Low-Use</span>` : '');
-/** A window that covers his whole season repeats the Season column, so it is not shown twice. */
-const winCell = (st, r, size) => (r.games <= size ? `<span class="hr h-na" data-tip="Only ${r.games} games this season, so this matches the Season column">–</span>` : hrCell(st));
+/** One window of a row's ladder as a cell. A window that covers his whole season repeats the Season column, so it is not shown twice. */
+const ladCell = (w, r) => (w.repeats ? `<span class="hr h-na" data-tip="Only ${plural(r.games, 'game')} this season, so this matches the Season column">–</span>` : hrCell(w.stats));
+const ladderOf = (r) => Object.fromEntries(D.rateLadder(r).map((w) => [w.key, w]));
 function roleTag(p) {
   if (S.league !== 'nba') return '';
   const s = D.series(S.h, p, 'min');
@@ -271,12 +286,16 @@ async function route() {
   if (!league) {
     const saved = store.get('league', null);
     league = S.meta.leagues[saved]?.games ? saved : ['nfl', 'nba', 'mlb'].find((k) => S.meta.leagues[k]?.state === 'in-season' && S.meta.leagues[k]?.games) || LEAGUE_KEYS.find((k) => S.meta.leagues[k]?.games);
-    location.replace(`#/${league}/props`); return;
+    // With accounts, a signed-out visitor at the front door gets the landing page. Everyone else goes to the board.
+    if (!(A.isBackend() && !A.user() && !parts.length)) { location.replace(`#/${league}/props`); return; }
+    league = S.homeLeague ||= await homeLeague(league);
+    if (location.hash !== S.hashNow) return;
+    parts[1] = 'home';
   }
-  const fns = { props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, track: viewTrack, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5], parts[6] ? decodeURIComponent(parts[6]) : undefined) };
+  const fns = { home: viewHome, props: viewBoard, pickem: viewPickem, games: viewGames, defense: viewDefense, injuries: viewInjuries, track: viewTrack, player: () => viewPlayer(parts[2], parts[3], parts[4], parts[5], parts[6] ? decodeURIComponent(parts[6]) : undefined) };
   // Anything else, including pages that have been retired, lands on the board.
   if (!fns[parts[1] || 'props']) { location.replace(`#/${league}/props`); return; }
-  store.set('league', league);
+  if (parts[1] !== 'home') store.set('league', league);
   const changed = league !== S.h?.league;
   S.league = league; S.view = parts[1] || 'props';
   chrome();
@@ -312,7 +331,7 @@ async function route() {
       box.classList.add('swap');
     }
   }
-  if (S.view !== 'player') setTitle(VIEWS.find((x) => x[0] === S.view)?.[1]);
+  if (S.view !== 'player') setTitle(S.view === 'home' ? 'Prop Research for NFL, NBA and MLB' : VIEWS.find((x) => x[0] === S.view)?.[1]);
   renderTray();
 }
 
@@ -356,11 +375,81 @@ function stateBanner() {
   return out;
 }
 
+// ---------- landing page (accounts backend, signed out) ----------
+/** The league the landing page shows: the first one whose free game is still to come and has lines posted. */
+async function homeLeague(first) {
+  const now = Date.now();
+  for (const k of [first, ...LEAGUE_KEYS.filter((x) => x !== first && S.meta.leagues[x]?.state === 'in-season' && S.meta.leagues[x]?.games)]) {
+    try {
+      const live = await D.loadLive(k);
+      if (A.freeGames(live).some((g) => g.state === 'pre' && Date.parse(g.date) > now && (live.lines?.lines || []).some((l) => l.gid === g.id))) return k;
+    } catch { /* that league has no data yet */ }
+  }
+  return first;
+}
+/** A row's ladder as labelled cells: the player page, the phone cards and the landing page. */
+const ladderRow = (r, keys) => { const L = ladderOf(r); return `<div class="lad n${keys.length}">${keys.map((k) => L[k]).map((w) => `<div class="lad-c"><span class="lad-l">${esc(w.short)}</span>${ladCell(w, r)}</div>`).join('')}</div>`; };
+async function viewHome() {
+  if (A.user()) { location.replace(`#/${S.league}/props`); return; }
+  const here = location.hash, lg = S.league, name = LEAGUES[lg].name, cfg = S.h.cfg;
+  if (viewHome.track === undefined) { app.innerHTML = SKELETON; viewHome.track = await D.loadTrack().catch(() => null); if (location.hash !== here || S.view !== 'home') return; }
+  const track = viewHome.track, all = track?.summary?.overall?.all || null, pl = A.plan() || {}, c = A.cta(A.me());
+  const now = Date.now(), num = (n) => Number(n).toLocaleString('en-US');
+  // ---- today's free game: real rows off the board ----
+  const frees = A.freeGames(S.live), open = frees.filter((g) => g.state === 'pre' && Date.parse(g.date) > now);
+  const book = D.bookRows(S.h, S.live).filter((r) => !D.isInactive(r));
+  const rowsOf = (g) => book.filter((r) => r.game?.id === g.id).sort((x, y) => (y.lean !== 'none') - (x.lean !== 'none') || Math.abs(y.why.score) - Math.abs(x.why.score) || (x.star || 999) - (y.star || 999));
+  const game = open.find((g) => rowsOf(g).length) || null, next = game || open[0] || null;
+  const rows = game ? rowsOf(game).filter((r, i, a) => a.findIndex((x) => x.player.id === r.player.id) === i || i < 3).slice(0, 5) : [];
+  viewBoard.rows = rows;
+  const showL20 = rows.some((r) => r.games > 20), phone = PHONE.matches, opts = { priced: false, showL20, add: false };
+  const match = (g) => `${logo(g.away)}${esc(g.away)} <span class="muted">@</span> ${logo(g.home)}${esc(g.home)}`;
+  const freeBlock = game ? `<section class="hm-sec"><div class="hm-head"><h2><span class="tag o">Free</span> Today's Free Game</h2><span class="hm-match">${match(game)}<span class="muted"> · ${esc(when(game.date))}</span></span><a class="link" href="#/${lg}/props">Open the Full Board</a></div>
+    ${phone ? `<div class="pcards">${rows.map(boardCard(opts)).join('')}</div>` : `<div class="table-wrap hm-table"><table class="matrix"><thead><tr><th class="c-player">Player</th><th class="c-prop">Prop</th><th class="c-chart">Last 10 Games</th><th class="c c-hr">L5</th><th class="c c-hr">L10</th>${showL20 ? '<th class="c c-hr">L20</th>' : ''}<th class="c c-hr">Season</th><th class="c c-why">Reasons</th><th class="c-main">Main Reason</th></tr></thead><tbody>${rows.map((r) => { const L = ladderOf(r), hc = (w) => `<td class="c c-hr">${ladCell(w, r)}</td>`; return `<tr class="click ${r.lean === 'over' ? 'o' : r.lean === 'under' ? 'u' : ''}" data-href="${rowHref(r)}"><td class="c-player">${whoCell(r)}</td><td class="c-prop">${propCell(r, false)}</td><td class="c-chart">${last10(r)}${consLine(r)}</td>${hc(L.l5)}${hc(L.l10)}${showL20 ? hc(L.l20) : ''}${hc(L.season)}<td class="c c-why">${proCon(r.why)}</td><td class="c-main"><span class="why-short">${esc(shortWhy(r))}</span></td></tr>`; }).join('')}</tbody></table></div>`}
+    <p class="note">Five of the ${plural(rowsOf(game).length, 'prop')} on this game, the ones with the most reasons behind them. One game a day is free. Premium opens the rest of the slate.</p></section>`
+    : `<section class="hm-sec"><div class="hm-head"><h2>Today's Free Game</h2></div><div class="empty"><h3>${next ? `Next Free Game: ${esc(next.away)} @ ${esc(next.home)}` : 'No Free Game on the Slate Right Now'}</h3><p>${next ? `${esc(when(next.date))}. Its props show here once the sportsbook posts lines, usually the day before.` : 'One game a day is free. It shows here when the next slate is posted.'} <a class="link" href="#/${lg}/props">Open the Board</a></p></div></section>`;
+  // ---- three things it does, each shown with a live piece of the board ----
+  const pool = rows.length ? rows : D.referenceRows(S.h, S.live, cfg.markets[0].key).filter((r) => !D.isInactive(r));
+  const star = [...pool].filter((r) => r.games >= 8).sort((x, y) => (x.star || 999) - (y.star || 999))[0] || pool[0] || null;
+  const argued = [...pool].sort((x, y) => (y.why.pro + y.why.con) - (x.why.pro + x.why.con))[0] || null;
+  const matched = pool.find((r) => r.dvp && r !== star) || pool.find((r) => r.dvp) || null;
+  const pick = (r) => `<a class="hm-pick" href="${rowHref(r)}">${face(r.player)}<span><b>${esc(r.player.n)}</b><span class="muted small">${r.line} ${mlabel(r.market)}${r.reference ? ' · reference line' : ''}</span></span></a>`;
+  const reasons = (r) => r.why.list.filter((x) => x.dir && x.weight > 0).sort((x, y) => y.weight - x.weight).slice(0, 3);
+  const caps = [
+    star ? ['Last 10 and Hit-Rate Ladder', 'His last 10 games drawn against the line, then how often he cleared it in each stretch of the season.', `${pick(star)}${last10(star, 320, 56)}${consLine(star)}${ladderRow(star, ['l5', 'l10', star.games > 20 ? 'l20' : 'split', 'season'])}`] : null,
+    argued && reasons(argued).length ? ['Reasons For and Against', 'Form, role, teammates out, matchup, rest and price, each listed with the side it points to. You see why, not just a verdict.', `${pick(argued)}<ul class="hm-why">${reasons(argued).map((x) => `<li>${tri(x.dir)}<span><b>${esc(x.label)}</b> ${esc(first(plain(x.text)))}</span></li>`).join('')}</ul>`] : null,
+    matched ? ['Defense vs Position', 'What tonight\'s opponent has allowed to his position in this stat, ranked against the league.', `${pick(matched)}<div class="hm-dvp"><span class="hm-rank">${rankCell(matched.dvp, matched.dvpTeams)}<span class="muted small">of ${matched.dvpTeams}</span></span><span>${logo(matched.opp)}<b>${esc(matched.opp)}</b> allows <b>${matched.dvp[0]}</b> ${mlabel(matched.market)} per game to ${esc(cfg.dvp.bucketLabels[matched.bucket].toLowerCase())}. Rank 1 allows the least.</span></div><div class="hm-scale" aria-hidden="true"><i style="left:${((matched.dvp[1] - 1) / Math.max(1, matched.dvpTeams - 1) * 100).toFixed(1)}%"></i></div><div class="hm-scale-l"><span>Tough</span><span>Generous</span></div>`] : null,
+  ].filter(Boolean);
+  // ---- the record so far: whatever it is ----
+  const proof = all && all.n > 0
+    ? `<div class="hm-stats"><div><b>${num(all.n)}</b><span>Picks Graded</span></div><div><b>${num(all.wins)}–${num(all.losses)}</b><span>Record</span></div><div><b class="${accuracyClass(all)}">${(all.accuracy * 100).toFixed(1)}%</b><span>Hit Rate</span></div></div>`
+    : '<div class="hm-stats none"><div><b>0</b><span>Picks Graded</span></div><p>The record starts with the first graded game.</p></div>';
+  app.innerHTML = `${stateBanner()}<div class="home">
+  <section class="hm-hero"><div class="hm-pitch">
+    <h1>Every prop line, checked against the games he actually played.</h1>
+    <p>Last-10 charts, hit rates and the reasons for and against, for every NFL, NBA and MLB prop on the slate. It shows the record. The call is yours.</p>
+    <div class="cta-row"><a class="btn primary big" href="${c.href}">${c.label}</a><a class="btn big" href="#/${lg}/props">Open the Board</a></div>
+    <p class="note">${ctaNote()}</p></div>
+    <a class="hm-proof" href="#/${lg}/track"><span class="lbl">Track Record, All Leagues</span>${proof}<span class="hm-proof-line">Logged before kickoff. Graded from the box score. Nothing edited.</span><span class="hm-proof-go">See Every Pick</span></a>
+  </section>
+  ${freeBlock}
+  ${caps.length ? `<section class="hm-sec"><div class="hm-head"><h2>What You Get on Every Prop</h2><span class="muted small">Live ${name} data, not a mock-up</span></div><div class="hm-caps">${caps.map(([t, d, body]) => `<div class="panel hm-cap"><h3>${t}</h3><p>${d}</p><div class="hm-demo">${body}</div></div>`).join('')}</div></section>` : ''}
+  <section class="hm-price"><div><span class="lbl">Premium</span><div class="hm-amount"><b>${esc(pl.priceLabel || '')}</b><span>per ${esc(pl.interval || 'month')}</span></div></div>
+    <ul>${pl.trialDays > 0 ? `<li>${plural(pl.trialDays, 'day')} free to start</li>` : ''}<li>No card needed</li><li>Every game, every league</li><li>Cancel any time</li></ul>
+    <div class="cta-row"><a class="btn primary big" href="${c.href}">${c.label}</a><a class="btn big" href="#/pricing">See Pricing</a></div></section>
+  </div>`;
+  bindRows();
+}
+
 // ---------- props board ----------
-const SORTS = { pop: (r) => (r.star ? -r.star : null), player: (r) => r.player.n, line: (r) => r.line, l5: (r) => rateKey(r.l5), l10: (r) => rateKey(r.l10), l20: (r) => rateKey(r.l20), season: (r) => rateKey(r.season), vs: (r) => rateKey(r.vsOpp), split: (r) => rateKey(r.split), avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, why: (r) => Math.abs(r.why.score), play: (r) => (SHOW_STAKES ? (r.bet ? r.bet.units * 10 + Math.max(0, r.bet.ev) : null) : r.bet && r.mkt ? r.bet.prob - r.bet.breakEven : null), dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
-const WINS = [['l5', 'Last 5'], ['l10', 'Last 10'], ['l20', 'Last 20'], ['season', 'Season'], ['vs', 'vs This Opponent'], ['split', 'Home / Away']];
+const SORTS = { steady: (r) => D.steadyScore(r), pop: (r) => (r.star ? -r.star : null), player: (r) => r.player.n, line: (r) => r.line, l5: (r) => rateKey(r.l5), l10: (r) => rateKey(r.l10), l20: (r) => rateKey(r.l20), season: (r) => rateKey(r.season), vs: (r) => rateKey(r.vsOpp), split: (r) => rateKey(r.split), avg: (r) => r.l10.avg - r.line, streak: (r) => (r.streak.side === 'over' ? 1 : -1) * r.streak.length, why: (r) => Math.abs(r.why.score), play: (r) => (SHOW_STAKES ? (r.bet ? r.bet.units * 10 + Math.max(0, r.bet.ev) : null) : r.bet && r.mkt ? r.bet.prob - r.bet.breakEven : null), dvp: (r) => r.dvp?.[1] ?? null, implied: (r) => r.mkt?.over ?? null, edge: (r) => Math.abs(r.edge) };
+const SORT_NAMES = [['steady', 'Most Consistent'], ['why', 'Strongest Case'], ['pop', 'Most Popular'], ['l5', 'L5 Hit Rate'], ['l10', 'L10 Hit Rate'], ['l20', 'L20 Hit Rate'], ['season', 'Season Hit Rate'], ['vs', 'vs Opponent'], ['edge', 'Record Edge']];
+// These two keep overs at the top and unders at the bottom. A click on a column sorts the whole list by that column.
+const GROUPED = new Set(['pop', 'why']);
 /** The strongest cases on the board. With stakes off they are ranked by the weight of the reasons alone. */
 const strongest = (rows) => D.topPlays(SHOW_STAKES ? rows : rows.map((r) => (r.bet ? { ...r, bet: null } : r)));
+/** The heat scale in one line: what the cell colours mean. */
+const heatKey = () => `<span class="heatkey" data-tip="Each cell is how often he went over the line in that stretch of games. Green means the over has been hitting, red the under. Fewer than three games: no colour."><span class="hk-l">Over Rate</span><i class="sm2"></i><i class="sm1"></i><i class="s0"></i><i class="s1"></i><i class="s2"></i><span class="hk-r"><b>30</b><b>45</b><b>60</b><b>70+</b></span></span>`;
 function viewBoard() {
   const b = S.board, cfg = S.h.cfg;
   if (b.source === 'ref' && b.market === 'all') b.market = cfg.markets[0].key;
@@ -375,8 +464,6 @@ function viewBoard() {
   const slates = [...games.reduce((m, g) => m.set(g.date, (m.get(g.date) || 0) + 1), new Map())].filter(([, n]) => n >= 2);
   if (b.game.startsWith('slate:') && !slates.some(([d]) => `slate:${d}` === b.game)) b.game = 'all';
   if (b.game !== 'all' && !b.game.startsWith('slate:') && !games.some((g) => g.id === b.game)) b.game = 'all';
-  if (b.game.startsWith('slate:')) rows = rows.filter((r) => `slate:${r.game?.date}` === b.game);
-  else if (b.game !== 'all') rows = rows.filter((r) => r.game?.id === b.game);
   if (b.minG) rows = rows.filter((r) => r.games >= b.minG);
   if (b.strong) rows = rows.filter((r) => r.rec.rate !== null && r.rec.hits + r.rec.misses >= 5 && (r.rec.rate >= 0.65 || r.rec.rate <= 0.35));
   if (b.healthy) rows = rows.filter((r) => !r.injury);
@@ -385,93 +472,156 @@ function viewBoard() {
   if (!b.q) rows = rows.filter((r) => !D.isInactive(r));
   const hiddenInactive = beforeActive - rows.length;
   const stars = S.pop === 'stars';
-  const everyone = rows; // the strongest cases look at every player, not only the popular ones
   if (stars && b.market !== 'all' && !D.isOffenseMarket(S.league, b.market)) b.market = b.source !== 'ref' ? 'all' : cfg.markets[0].key;
+  // What each game holds with the filters above: the numbers on the slate strip.
+  const tally = new Map();
+  for (const r of rows) {
+    if (!r.game || (stars && !b.q && !D.isStarRow(S.h, r)) || (b.market !== 'all' && r.marketKey !== b.market)) continue;
+    const t = tally.get(r.game.id) || tally.set(r.game.id, { n: 0, leans: 0 }).get(r.game.id);
+    t.n++; if (r.lean !== 'none') t.leans++;
+  }
+  if (b.game.startsWith('slate:')) rows = rows.filter((r) => `slate:${r.game?.date}` === b.game);
+  else if (b.game !== 'all') rows = rows.filter((r) => r.game?.id === b.game);
+  const everyone = rows; // the strongest cases look at every player, not only the popular ones
   if (stars && !b.q) rows = rows.filter((r) => D.isStarRow(S.h, r));
   if (b.q) { const q = b.q.toLowerCase(); rows = rows.filter((r) => r.player.n.toLowerCase().includes(q) || r.player.t.toLowerCase() === q); }
   if (b.market !== 'all') rows = rows.filter((r) => r.marketKey === b.market);
-  const nOver = rows.filter((r) => r.lean === 'over').length, nUnder = rows.filter((r) => r.lean === 'under').length, nNone = rows.length - nOver - nUnder;
+  // Most Consistent is a list of leans with enough games behind them.
+  const nAllBefore = rows.length;
+  if (b.sort === 'steady') rows = rows.filter((r) => D.steadyScore(r) !== null);
+  const nAll = rows.length, nOver = rows.filter((r) => r.lean === 'over').length, nUnder = rows.filter((r) => r.lean === 'under').length, nNone = nAll - nOver - nUnder;
   if (b.side !== 'all') rows = rows.filter((r) => r.lean === b.side);
-  const key = SORTS[b.sort] || SORTS.edge;
+  const key = SORTS[b.sort] || SORTS.edge, grouped = GROUPED.has(b.sort);
   rows.sort((x, y) => { const a = key(x), c = key(y); if (a === null || a === undefined) return 1; if (c === null || c === undefined) return -1; return typeof a === 'string' ? b.dir * a.localeCompare(c) : b.dir * (a - c); });
-  // Overs at the top, no-lean in the middle, unders at the bottom; the chosen sort applies inside each group.
+  // On the two default orders: overs at the top, no-lean in the middle, unders at the bottom, and the order applies inside each group.
   const grp = (r) => (r.lean === 'over' ? 0 : r.lean === 'under' ? 2 : 1);
-  rows = rows.map((r, i) => [r, i]).sort((x, y) => grp(x[0]) - grp(y[0]) || x[1] - y[1]).map((x) => x[0]);
+  if (grouped) rows = rows.map((r, i) => [r, i]).sort((x, y) => grp(x[0]) - grp(y[0]) || x[1] - y[1]).map((x) => x[0]);
   const priced = rows.some((r) => r.mkt);
   const showL20 = rows.some((r) => r.games > 20); // an NFL season never reaches 20 games
-  const win = WINS.some(([k]) => k === b.win) && (b.win !== 'l20' || showL20) ? b.win : 'l10';
-  const sparkN = S.simple && win === 'l5' ? 5 : S.simple && win === 'l20' ? 20 : 10;
   viewBoard.rows = rows;
   const free = isFree();
   const top = free || b.q || b.side !== 'all' ? { rows: [] } : strongest((stars ? everyone.filter((r) => D.isStarRow(S.h, r)) : everyone).filter((r) => b.market === 'all' || r.marketKey === b.market));
   const phone = PHONE.matches, old = b.source === 'app' && appsOld();
-  const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? `sorted${b.dir > 0 ? ' asc' : ''}` : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${label}</th>`;
+  const th = (k, label, cls = 'n', tip = '') => `<th class="${cls} sort ${b.sort === k ? `sorted${b.dir > 0 ? ' asc' : ''}` : ''}" data-sort="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''} aria-sort="${b.sort === k ? (b.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button">${label}</button></th>`;
   const mk = (b.source !== 'ref' ? cfg.markets.filter((m) => have.has(m.key)) : cfg.markets).filter((m) => !stars || D.isOffenseMarket(S.league, m.key));
   const playHead = SHOW_STAKES ? ['Stake', 'Suggested stake in units, where 1 unit is 1% of bankroll.'] : ['Price Check', 'His estimated chance on the better-priced side next to the chance that price needs to break even. Shown only where the sportsbook posts both sides. A check on the price, not a recommendation.'];
-  const sideSeg = [['all', 'All', rows.length && b.side === 'all' ? '' : ''], ['over', 'Overs', nOver], ['under', 'Unders', nUnder]];
-  app.innerHTML = `${stateBanner()}
-  <h1>${LEAGUES[S.league].name} Props Board</h1>
-  <p class="sub">How often each player has cleared his line, and what could change that today. <b class="over">Green</b> means the over has been hitting, <b class="under">red</b> the under. Tap a player for the full picture.${b.source === 'book' ? '' : b.source === 'app' ? '' : ' Lines marked Ref are built from his own average, not posted by a sportsbook.'}</p>
-  ${freeBar()}
-  ${slotBar()}
-  ${free ? `<a class="lockline" href="#/pricing">${LOCK}<b>Strongest Cases</b><span>The props with the most reasons pointing one way, from every game on the slate.</span><span class="go">Premium</span></a>` : ''}
-  ${top.rows.length ? `<div class="topplays"><div class="tp-head"><h2>Strongest Cases</h2><span class="muted small">Most reasons pointing one way${stars ? ', among popular players' : ', from every player'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.why.verdict; const reason = r.why.list.filter((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0).sort((x, y) => y.weight - x.weight)[0]; return `<a class="tp ${side[0]}" href="${rowHref(r)}"><div class="tp-top"><img class="tp-face" src="${shotUrl(r.player)}" alt="" loading="lazy" onerror="this.remove()"><div class="tp-id"><b>${esc(r.player.n)}</b><div class="small muted">${esc(r.player.t)}${r.opp ? ` ${ha(r.isHome, r.opp)}` : ''}</div></div></div><div class="tp-pick"><span class="tag ${side[0]}">${side}</span> <b>${r.line}</b> ${mlabel(r.market)}</div>${spark(r.player, r.marketKey, r.line, 10, 150, 30)}<div class="small muted tp-why">${reason ? esc(gist(reason, side)) : ''}</div></a>`; }).join('')}</div></div>` : ''}
-  <div class="controls">
-    ${popSeg()}
-    <div class="seg fill" id="src"><button data-v="book" class="${b.source === 'book' ? 'on' : ''}" data-tip="Lines posted by the sportsbook">Sportsbook</button>${appName ? `<button data-v="app" class="${b.source === 'app' ? 'on' : ''}" data-tip="Hit rates, charts and leans measured against ${esc(appName)}'s own lines. Change the app on the Pick'em Edge page.">${appBadge(appName)}${esc(appShort(appName))}</button>` : ''}<button data-v="ref" class="${b.source === 'ref' ? 'on' : ''}" data-tip="Every player with games this season, on a reference line built from his own average">All Players</button></div>
+  const opts = { priced, showL20, add: true };
+  const steady = b.sort === 'steady';
+  const EMPTYHINT = steady && nAllBefore ? 'Most Consistent lists only leans with at least 8 games behind them. Most Popular shows every prop.' : 'Loosen a filter above, or switch Players to Everyone under Filters.';
+  // ---- slate strip: tonight's games, and the board's game filter ----
+  const soonest = (S.live.slate || []).filter((g) => g.state === 'pre').map((g) => g.date).sort()[0];
+  const lockedSet = lockedIds(), freeSet = new Set(free ? A.freeGames(S.live).map((g) => String(g.id)) : []);
+  const tiles = (S.live.slate || []).filter((g) => g.state !== 'post' && (tally.has(g.id) || (g.state === 'pre' && soonest && Date.parse(g.date) - Date.parse(soonest) < 20 * 3600e3 && (lockedSet.has(String(g.id)) || inSlot(g))))).sort((x, y) => x.date.localeCompare(y.date));
+  const sp = (v) => (v > 0 ? `+${v}` : `${v}`);
+  const tile = (g) => {
+    const t = tally.get(g.id), locked = lockedSet.has(String(g.id)), o = g.odds, fav = o && o.spread !== null && o.spread !== undefined ? (o.spread <= 0 ? 'home' : 'away') : null;
+    const odd = (side) => (!o ? '' : fav === side ? `<span class="sg-o">${sp(-Math.abs(o.spread))}</span>` : fav && o.total !== null && o.total !== undefined ? `<span class="sg-o"><small>O/U</small>${o.total}</span>` : '');
+    const right = locked ? `<span class="sg-n">${LOCK}<span class="sr">Premium</span></span>` : freeSet.has(String(g.id)) ? '<span class="sg-n"><span class="sg-free">Free</span></span>' : g.state === 'in' ? '<span class="sg-n live">Live</span>' : t ? `<span class="sg-n"><b>${t.leans}</b> ${t.leans === 1 ? 'Lean' : 'Leans'}</span>` : '<span class="sg-n">No Lines</span>';
+    const body = `<span class="sg-top"><span class="sg-t">${g.state === 'in' ? 'Live' : esc(clockShort(g.date))}</span>${right}</span><span class="sg-team">${logo(g.away)}${esc(g.away)}</span>${odd('away')}<span class="sg-team">${logo(g.home)}${esc(g.home)}</span>${odd('home')}`;
+    const label = `${g.away} at ${g.home}, ${when(g.date)}`;
+    if (locked) return `<a class="sg locked" href="#/pricing" aria-label="${esc(`${label}. Premium game.`)}">${body}</a>`;
+    return `<button type="button" class="sg${b.game === g.id ? ' on' : ''}${t ? '' : ' idle'}" data-game="${g.id}" aria-pressed="${b.game === g.id}" ${t ? '' : 'disabled'} aria-label="${esc(`${label}. ${t ? plural(t.leans, 'lean') : 'No lines yet'}.`)}">${body}</button>`;
+  };
+  const allLeans = [...tally.values()].reduce((n, t) => n + t.leans, 0);
+  const slate = tiles.length ? `<div class="slate" id="slate" role="group" aria-label="Games">${tiles.length < 2 ? '' : `<button type="button" class="sg all${b.game === 'all' ? ' on' : ''}" data-game="all" aria-pressed="${b.game === 'all'}"><span class="sg-top"><span class="sg-t">Slate</span></span><b>All Games</b><span>${plural(allLeans, 'Lean')}</span></button>`}${tiles.map(tile).join('')}</div>` : '';
+  // ---- one toolbar: source, stat, side, search, then the rare filters behind one button ----
+  const sideSeg = [['all', 'All', nAll], ['over', 'Overs', nOver], ['under', 'Unders', nUnder]];
+  const nFilt = (S.pop !== 'stars') + (b.game !== 'all') + (slotNow() !== 'all') + (b.minG > 0) + b.strong + b.healthy;
+  const hiddenTip = hiddenInactive ? ' data-tip="Players on injured reserve, ruled out, suspended or off the active roster are left off this list. Type a name in the filter or the search box to see one."' : '';
+  const count = steady ? `<b>${nAll}</b> ${nAll === 1 ? 'lean' : 'leans'} with 8+ games · best last 10 first` : `<b>${nAll}</b> ${nAll === 1 ? 'prop' : 'props'} · ${plural(nOver, 'over')} · ${plural(nUnder, 'under')}${grouped && nUnder && nOver + nNone > 8 && !phone && b.side === 'all' ? ' · <a href="#" id="jumpu" class="link">Jump to Unders</a>' : ''}`;
+  const presets = [['steady', 'Most Consistent', 'Leans only, 8 games or more, ranked by how often the last 10 games went the lean\'s way. Ties go to the last 5, then the season.'], ['why', 'Strongest Case', 'Ranked by the weight of every reason together: form, role, matchup, injuries, price.'], ['pop', 'Most Popular', 'Every prop, the league\'s most-used players first. Overs at the top, unders at the bottom.']];
+  const presetSeg = `<div class="seg preset" id="preset" role="group" aria-label="Order">${presets.map(([k, l, tip]) => `<button type="button" data-v="${k}" class="${b.sort === k ? 'on' : ''}" aria-pressed="${b.sort === k}" data-tip="${esc(tip)}">${l}</button>`).join('')}</div>`;
+  const toolbar = `<div class="toolbar">
+    <div class="seg" id="src">${[['book', 'Sportsbook', 'Lines posted by the sportsbook'], ...(appName ? [['app', `${appBadge(appName)}${esc(appShort(appName))}`, `Hit rates, charts and leans measured against ${appName}'s own lines. Change the app on the Pick'em Edge page.`]] : []), ['ref', 'All Players', 'Every player with games this season, on a reference line built from his own average']].map(([v, l, tip]) => `<button type="button" data-v="${v}" class="${b.source === v ? 'on' : ''}" aria-pressed="${b.source === v}" data-tip="${esc(tip)}">${l}</button>`).join('')}</div>
     <select id="mkt" aria-label="Stat">${b.source !== 'ref' ? '<option value="all">All Stats</option>' : ''}${mk.map((m) => `<option value="${m.key}" ${b.market === m.key ? 'selected' : ''}>${mlabel(m)}</option>`).join('')}</select>
-    <select id="gm" aria-label="Game"><option value="all">All Games</option>${slates.length ? `<optgroup label="Kickoff Windows">${slates.map(([d, n]) => `<option value="slate:${d}" ${b.game === `slate:${d}` ? 'selected' : ''}>${esc(when(d))} · ${n} Games</option>`).join('')}</optgroup><optgroup label="Single Games">` : ''}${games.map((g) => `<option value="${g.id}" ${b.game === g.id ? 'selected' : ''}>${g.away} @ ${g.home} · ${esc(when(g.date))}</option>`).join('')}${slates.length ? '</optgroup>' : ''}</select>
-    <div class="seg fill" id="side">${sideSeg.map(([v, l, n]) => `<button data-v="${v}" class="${b.side === v ? `on${v === 'over' ? ' o' : v === 'under' ? ' u' : ''}` : ''}">${l}${n === '' ? '' : `<span class="n">${n}</span>`}</button>`).join('')}</div>
-    <input type="text" id="bq" placeholder="Filter by Player or Team" value="${esc(b.q)}" aria-label="Filter by player or team">
+    <div class="seg" id="side">${sideSeg.map(([v, l, n]) => `<button type="button" data-v="${v}" class="${b.side === v ? `on${v === 'over' ? ' o' : v === 'under' ? ' u' : ''}` : ''}" aria-pressed="${b.side === v}">${l}<span class="n">${n}</span></button>`).join('')}</div>
+    <input type="text" id="bq" class="tb-q" placeholder="${phone ? 'Player' : 'Player or Team'}" value="${esc(b.q)}" aria-label="Filter by player or team">
+    <button type="button" class="btn filt${S.filters ? ' on' : ''}" id="filt" aria-expanded="${Boolean(S.filters)}" aria-controls="fpanel"><svg viewBox="0 0 14 12" aria-hidden="true"><path d="M0 2h14M2.5 6h9M5 10h4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span class="ft">Filters</span>${nFilt ? `<span class="n">${nFilt}</span>` : ''}</button>
+    <span class="count"${hiddenTip}>${count}</span>
   </div>
-  <div class="controls">
-    <select id="ming" aria-label="Games played" data-tip="Hide players with too few games this season for the record to mean much">${[[0, 'Any Games Played'], [5, '5+ Games'], [8, '8+ Games'], [10, '10+ Games'], [12, '12+ Games']].map(([v, l]) => `<option value="${v}" ${b.minG === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <span class="chip ${b.strong ? 'on' : ''}" id="strong" data-tip="Only props he has gone over at least 65% of the time, or at most 35% of the time, this season">Strong Records</span>
-    <span class="chip ${b.healthy ? 'on' : ''}" id="healthy" data-tip="Hide players on the injury report">Hide Injured</span>
-    <span class="count">${b.side === 'all' ? `${plural(rows.length, 'prop')}: ${plural(nOver, 'over')}, ${nNone} no lean, ${plural(nUnder, 'under')}.${hiddenInactive ? ` <span data-tip="Players on injured reserve, ruled out, suspended or off the active roster are left off this list. Type a name in the filter or the search box to see one.">Inactive players hidden.</span>` : ''}${nUnder && nOver + nNone > 8 && !phone ? ' <a href="#" id="jumpu" class="link">Jump to Unders</a>' : ''}` : plural(rows.length, 'prop')}</span>
-  </div>
+  <div class="filters-panel" id="fpanel" ${S.filters ? '' : 'hidden'}>
+    <div class="fp-g"><span class="lbl">Players</span>${popSeg()}</div>
+    <label class="fp-g"><span class="lbl">Game</span><select id="gm"><option value="all">All Games</option>${slates.length ? `<optgroup label="Kickoff Windows">${slates.map(([d, n]) => `<option value="slate:${d}" ${b.game === `slate:${d}` ? 'selected' : ''}>${esc(when(d))} · ${n} Games</option>`).join('')}</optgroup><optgroup label="Single Games">` : ''}${games.map((g) => `<option value="${g.id}" ${b.game === g.id ? 'selected' : ''}>${g.away} @ ${g.home} · ${esc(when(g.date))}</option>`).join('')}${slates.length ? '</optgroup>' : ''}</select></label>
+    ${slotBar()}
+    <label class="fp-g"><span class="lbl">Sample</span><select id="ming" data-tip="Hide players with too few games this season for the record to mean much">${[[0, 'Any Games Played'], [5, '5+ Games'], [8, '8+ Games'], [10, '10+ Games'], [12, '12+ Games']].map(([v, l]) => `<option value="${v}" ${b.minG === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="fp-g"><span class="lbl">Sort</span><select id="msort">${SORT_NAMES.filter(([k]) => k !== 'l20' || showL20).map(([k, l]) => `<option value="${k}" ${b.sort === k ? 'selected' : ''}>${l}</option>`).join('')}${SORT_NAMES.some(([k]) => k === b.sort) ? '' : '<option selected disabled>Column Order</option>'}</select></label>
+    <div class="fp-g tog"><button type="button" class="chip tog ${b.strong ? 'on' : ''}" id="strong" aria-pressed="${b.strong}" data-tip="Only props he has gone over at least 65% of the time, or at most 35% of the time, this season">Strong Records</button><button type="button" class="chip tog ${b.healthy ? 'on' : ''}" id="healthy" aria-pressed="${b.healthy}" data-tip="Hide players on the injury report">Hide Injured</button></div>
+  </div>`;
+  app.innerHTML = `${stateBanner()}
+  <div class="pagehead board"><h1>${LEAGUES[S.league].name} Props Board</h1>${heatKey()}${presetSeg}</div>
+  ${slate}
+  ${freeBar()}
+  ${free ? `<a class="lockline" href="#/pricing">${LOCK}<b>Strongest Cases</b><span>The props with the most reasons pointing one way, from every game on the slate.</span><span class="go">Premium</span></a>` : ''}
+  ${top.rows.length ? `<div class="topplays"><div class="tp-head"><h2>Strongest Cases</h2><span class="muted small">Most reasons pointing one way${stars ? ', popular players' : ', every player'}</span></div><div class="tp-row">${top.rows.map((r) => { const side = r.why.verdict, L = ladderOf(r); const reason = r.why.list.filter((x) => x.dir === (side === 'over' ? 1 : -1) && x.weight > 0).sort((x, y) => y.weight - x.weight)[0]; return `<a class="tp ${side[0]}" href="${rowHref(r)}"><div class="tp-top">${face(r.player, 'lg')}<div class="tp-id"><b>${esc(r.player.n)}</b><span class="tp-pick"><span class="tag ${side[0]}">${side}</span><b>${r.line}</b><span class="tp-st">${mlabel(r.market)}</span></span></div></div>${last10(r, 200, 44)}${consLine(r)}<div class="tp-why">${reason ? esc(gist(reason, side)) : ''}</div></a>`; }).join('')}</div></div>` : ''}
+  ${toolbar}
   ${old ? `<div class="banner"><b>Old lines, confirm in the app.</b> ${esc(appName)} lines were last pulled ${ago(S.live.lines.oddsApi?.updatedAt)}.</div>` : ''}
-  ${rows.length && phone ? `<div class="controls"><label>Sort <select id="msort">${[['pop', 'Most Popular'], ['why', 'Strongest Reasons'], ['l10', 'Last 10 Hit Rate'], ['season', 'Season Hit Rate'], ['edge', 'Record Edge']].map(([k, l]) => `<option value="${k}" ${b.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div><div class="pcards">${rows.slice(0, Math.min(b.limit, 120)).map(boardCard(priced)).join('')}</div>${rows.length > 120 ? `<p class="note">Showing the first 120 of ${rows.length}. Pick a game or a stat to narrow it down.</p>` : ''}` : rows.length ? `<div class="table-wrap"><table><thead><tr>
-    ${th('player', 'Player', 'sticky')}<th class="c col-entry" data-tip="Add this pick to your pick'em entry">Entry</th>${th('pop', 'Rank', 'c', 'Popularity rank among offensive players. No public source publishes betting volume, so this ranks players by recent offensive production.')}<th>Stat</th>${th('line', 'Line')}${priced ? `<th class="n detail" data-tip="Sportsbook price for the over and the under">Over / Under</th>${th('implied', 'Market', 'n detail', "The sportsbook's own chance of the over once its margin is removed")}` : ''}
-    <th class="c" data-tip="His last ${sparkN} games, oldest to newest, against this line. Hover a bar for that game.">Last ${sparkN}</th>${th('l5', 'L5', 'c detail')}<th class="c simple-only" data-tip="Pick the stretch of games this column counts"><select id="winsel" class="thsel" aria-label="Time frame">${WINS.filter(([k]) => k !== 'l20' || showL20).map(([k, l]) => `<option value="${k}" ${win === k ? 'selected' : ''}>${l}</option>`).join('')}</select></th>${th('l10', 'L10', 'c detail')}${showL20 ? th('l20', 'L20', 'c detail') : ''}${th('season', 'Season', 'c')}${th('vs', 'vs Opp', 'c detail', 'Games against this opponent this season')}${th('split', 'H/A', 'c detail', 'Only home games if he is home next, only away games if away')}
+  ${rows.length && phone ? `<div class="pcards">${rows.slice(0, Math.min(b.limit, 120)).map(boardCard(opts)).join('')}</div>${rows.length > 120 ? `<p class="note">Showing the first 120 of ${rows.length}. Pick a game or a stat to narrow it down.</p>` : ''}` : rows.length ? `<div class="table-wrap mx"><table class="matrix"><thead><tr>
+    ${th('player', 'Player', 'sticky c-player')}${th('line', 'Prop', 'c-prop', 'The lean, the line and the stat. Click to sort by the line.')}${th('steady', 'Last 10 Games', 'c-chart', 'His last 10 games against this line, oldest on the left, newest on the right. Green bars went over, red went under, the dashed line is the line. Hover a bar for that game.')}${th('pop', '#', 'c c-rank detail', 'Popularity rank among offensive players. No public source publishes betting volume, so this ranks players by recent offensive production.')}
+    ${th('l5', 'L5', 'c c-hr', 'Over rate in his last 5 games')}${th('l10', 'L10', 'c c-hr', 'Over rate in his last 10 games')}${showL20 ? th('l20', 'L20', 'c c-hr', 'Over rate in his last 20 games') : ''}${th('season', 'Season', 'c c-hr', 'Over rate in every game this season')}${th('vs', 'vs Opp', 'c c-hr c-vs', 'Games against this opponent this season')}${th('split', 'H/A', 'c c-hr detail', 'Only home games if he is home next, only away games if away')}
     ${th('avg', 'L10 Avg', 'n detail', 'Last-10 average and how far it is from the line')}${th('streak', 'Streak', 'c detail')}${th('dvp', 'Opp Rank', 'c detail', 'How much the opponent allows to this position in this stat. Green is generous, red is stingy.')}
-    ${th('why', 'Reasons', 'c', 'How many separate reasons point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top ones.')}
-    <th class="simple-only">Main Reason</th>
-    ${priced ? th('play', playHead[0], 'c detail', playHead[1]) : ''}
-    ${th('edge', 'Record Edge', 'n detail', priced ? 'From his season record alone: the hit rate pulled toward the market chance, minus the market chance. The lean weighs every reason, so the two can differ.' : 'From his season record alone: the hit rate pulled toward 50%, minus 50%. No price is posted, so this is not an expected value.')}
-  </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(priced, showL20, win, sparkN)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="note"><a href="#" id="more" class="link">Show All ${rows.length}</a></p>` : ''}`
+    ${th('why', 'Reasons', 'c c-why', 'How many separate reasons point to the over (green) and the under (red): form, role, teammates out, matchup, blowout risk, rest, weather, price. Hover a row for the top ones.')}
+    <th class="c-main simple-only">Main Reason</th>
+    ${priced ? `${th('implied', 'Market', 'n detail', "The sportsbook's own chance of the over once its margin is removed")}${th('play', playHead[0], 'c detail', playHead[1])}` : ''}
+    ${th('edge', 'Rec Edge', 'n detail', priced ? 'From his season record alone: the hit rate pulled toward the market chance, minus the market chance. The lean weighs every reason, so the two can differ.' : 'From his season record alone: the hit rate pulled toward 50%, minus 50%. No price is posted, so this is not an expected value.')}
+    <th class="c c-add col-entry" data-tip="Add this pick to your pick'em entry">Add</th>
+  </tr></thead><tbody>${rows.slice(0, b.limit).map(boardRow(opts)).join('')}</tbody></table></div>${rows.length > b.limit ? `<p class="note"><a href="#" id="more" class="link">Show All ${rows.length}</a></p>` : ''}`
     : free && baseEmpty && lockedIds().size && b.source !== 'ref' ? lockPanel(`Lines for ${plural(lockedIds().size, 'Game')} Are Locked`, `${A.freeGames(S.live).length ? 'The free game has no open lines right now: it has started, or its lines are not posted yet.' : 'There is no free game on the slate right now.'} Premium has the lines, leans and reasons for every game. All Players still shows everyone outside the locked games on a reference line.`)
     : b.source === 'book' && !D.bookRows(S.h, S.live).length ? empty('No Sportsbook Lines Right Now', S.h.state === 'in-season' ? 'Lines appear here when the sportsbook posts them, usually the day before a game. All Players shows everyone on a reference line in the meantime.' : `The season is over. All Players shows the finished ${esc(S.h.season)} season on reference lines.`)
-    : empty('No Props Match', 'Loosen a filter above, or switch to Everyone.')}
+    : empty('No Props Match', EMPTYHINT)}
   ${rows.length ? sourceLine(b.source === 'app' ? ['stats', 'apps', 'inj'] : b.source === 'book' ? ['stats', 'book', 'inj'] : ['stats', 'inj']) : ''}`;
+  const keep = () => { viewBoard.sx = $('#slate')?.scrollLeft || 0; };
+  if ($('#slate')) { $('#slate').scrollLeft = viewBoard.sx || 0; $('#slate').onclick = (e) => { const v = e.target.closest('button[data-game]')?.dataset.game; if (v) { b.game = b.game === v ? 'all' : v; keep(); viewBoard(); } }; }
+  $('#preset').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) { b.sort = v; b.dir = -1; b.limit = 250; viewBoard(); } };
   $('#src').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) { b.source = v; b.market = v !== 'ref' ? 'all' : cfg.markets[0].key; b.limit = 250; viewBoard(); } };
   bindPop(viewBoard);
-  $('#side').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) { b.side = v; viewBoard(); } };
-  $('#mkt').onchange = (e) => { b.market = e.target.value; viewBoard(); };
+  $('#side').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) { b.side = v; keep(); viewBoard(); } };
+  $('#mkt').onchange = (e) => { b.market = e.target.value; keep(); viewBoard(); };
   $('#gm').onchange = (e) => { b.game = e.target.value; viewBoard(); };
   $('#ming').onchange = (e) => { b.minG = Number(e.target.value); viewBoard(); };
-  $('#strong').onclick = () => { b.strong = !b.strong; viewBoard(); };
-  $('#healthy').onclick = () => { b.healthy = !b.healthy; viewBoard(); };
+  $('#strong').onclick = () => { b.strong = !b.strong; viewBoard(); $('#strong').focus(); };
+  $('#healthy').onclick = () => { b.healthy = !b.healthy; viewBoard(); $('#healthy').focus(); };
+  $('#filt').onclick = () => { S.filters = !S.filters; $('#fpanel').hidden = !S.filters; $('#filt').classList.toggle('on', S.filters); $('#filt').setAttribute('aria-expanded', S.filters); };
   app.querySelectorAll('button.add').forEach((el) => { el.onclick = (e) => { e.stopPropagation(); toggleLeg(viewBoard.rows[Number(el.dataset.add)]); syncAddButtons(); }; });
   $('#bq').oninput = (e) => { b.q = e.target.value; clearTimeout(viewBoard.t); viewBoard.t = setTimeout(() => { viewBoard(); const i = $('#bq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
-  if ($('#jumpu')) $('#jumpu').onclick = (e) => { e.preventDefault(); const i = rows.findIndex((r) => r.lean === 'under'); if (i >= b.limit) { b.limit = 5000; viewBoard(); } app.querySelectorAll('tbody tr')[i]?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  if ($('#jumpu')) $('#jumpu').onclick = (e) => { e.preventDefault(); const i = rows.findIndex((r) => r.lean === 'under'); if (i >= b.limit) { b.limit = 5000; viewBoard(); } app.querySelectorAll('.matrix tbody tr')[i]?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   if ($('#more')) $('#more').onclick = (e) => { e.preventDefault(); b.limit = 5000; viewBoard(); };
   app.querySelectorAll('th.sort').forEach((el) => { el.onclick = () => { const k = el.dataset.sort; if (b.sort === k) b.dir *= -1; else { b.sort = k; b.dir = k === 'player' ? 1 : -1; } viewBoard(); }; });
-  app.querySelectorAll('tr.click, .pcard').forEach((tr) => { tr.onclick = () => { location.hash = tr.dataset.href; }; });
-  if ($('#winsel')) { $('#winsel').onclick = (e) => e.stopPropagation(); $('#winsel').onchange = (e) => { b.win = e.target.value; store.set('win', b.win); b.sort = b.win; b.dir = -1; viewBoard(); }; }
-  if ($('#msort')) $('#msort').onchange = (e) => { b.sort = e.target.value; b.dir = -1; viewBoard(); };
+  bindRows();
+  $('#msort').onchange = (e) => { b.sort = e.target.value; b.dir = -1; viewBoard(); };
 }
+/** A board row or card opens its player page. The name inside is a real link, so the keyboard gets there too. */
+function bindRows(root = app) { root.querySelectorAll('tr.click, .pcard[data-href]').forEach((el) => { el.onclick = (e) => { if (!e.target.closest('a, button, input')) location.hash = el.dataset.href; }; }); }
 PHONE.addEventListener('change', () => { if (S.league) S.render?.(); });
-// Phones get one card per prop instead of a wide table.
-const boardCard = (priced) => (r, i) => {
-  const p = r.player, a = addState(r), bk = r.lineRec?.books[0];
-  const cell = (label, st) => `<div><label>${label}</label>${hrCell(st)}</div>`;
+/** What his last games did against the line, in plain words. It states what happened, nothing more. */
+const consLine = (r) => { const c = D.consistency(r); return c ? `<span class="cons"><b class="${c.side}">${c.side === 'over' ? 'Over' : 'Under'}</b>${esc(c.text.replace(/^(Over|Under)/, ''))}${c.runText ? `<i>${esc(c.runText)}</i>` : ''}</span>` : '<span class="cons none">No games yet</span>'; };
+/** The last 10 games against the line, oldest to newest: the first thing to read on a row, a card or a tile. */
+const last10 = (r, w = 150, h = 38) => `<div class="l10">${spark(r.player, r.marketKey, r.line, 10, w, h)}</div>`;
+/** A small labelled heat cell: the Strongest Cases cards. */
+const miniCell = (w, r) => { const step = w.repeats ? null : D.heatStep(w.stats); return `<span class="mc ${step === null ? 'h-na' : HEAT[step]}"><em>${w.short}</em>${step === null ? '–' : `${Math.round(w.stats.rate * 100)}%`}</span>`; };
+/** The flags after a player's name: injury, roster status, role change, low-use games, a new quarterback. */
+const rowTags = (r) => `${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${r.player.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}`;
+/** One quiet line under the name: team, position, opponent, start time (in the viewer's own time zone). */
+const metaLine = (r) => `${logo(r.player.t)}${esc(r.player.t)}${r.player.p ? `<span class="pos"> ${esc(r.player.p)}</span>` : ''}${r.opp ? ha(r.isHome, r.opp) : ''}${r.game ? `<span class="gt">${esc(clockShort(r.game.date))}</span>` : ''}`;
+const whoCell = (r) => `<div class="who">${face(r.player)}<div class="pn"><a href="${rowHref(r)}">${esc(r.player.n)}</a>${rowTags(r)}</div><span class="meta">${metaLine(r)}</span></div>`;
+/** The prop itself, the same block on the table and the cards: lean tag, line, stat, and what the line did. */
+function propCell(r, priced) {
+  const bk = r.lineRec?.books[0], mv = r.move;
+  const sub = r.app ? `<span class="move" data-tip="${esc(`${r.app} line. Sportsbook line: ${r.bookLine ?? 'none posted'}.`)}">${r.bookLine === null ? 'No book line' : r.bookLine === r.line ? 'Same as book' : `Book ${r.bookLine}`}</span>`
+    : mv ? `<span class="move${mv.sharp ? ' sharp' : ''}" data-tip="${esc(`Opened at ${mv.open}, now ${r.line}. ${mv.sharp ? 'A big move: 10% or more. That usually follows news about his role or a teammate, so his earlier games may not describe today.' : 'The hit rates are already measured against the new number.'}`)}">${mv.up ? 'Up' : 'Down'} from ${mv.open}</span>` : '';
+  const px = priced && bk && bk.o !== null ? `<span class="price detail" data-tip="Sportsbook price for the over and the under">${odds(bk.o)} / ${odds(bk.u)}</span>` : '';
+  return `<div class="prop">${leanTag(r)}<b class="ln">${r.line}</b><div class="pm"><span class="st">${mlabel(r.market)}${r.reference ? ' <span class="tag ref" data-tip="Reference line built from his own average. No sportsbook line is posted.">Ref</span>' : ''}</span>${sub || px ? `<span class="pm-sub">${sub}${px}</span>` : ''}</div></div>`;
+}
+const addBtn = (r, i) => { const a = addState(r); return `<button type="button" class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button>`; };
+// Phones get one card per prop instead of a wide table: name, prop and lean on top, the ladder under it, one reason.
+const boardCard = ({ priced, showL20, add = true }) => (r, i) => {
+  const L = ladderOf(r), cells = [L.l5, L.l10, showL20 ? L.l20 : r.opp ? L.vs : L.split, L.season];
   return `<div class="pcard ${r.lean === 'over' ? 'o' : r.lean === 'under' ? 'u' : ''}" data-href="${rowHref(r)}">
-  <div class="pc-top"><div class="who">${face(p)}<b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${lowTag(r)}</b><span>${whoLine(r, false)}</span></div><button class="add ${a.on ? 'on' : ''}" data-add="${i}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></div>
-  <div class="pc-pick">${leanTag(r)} <b>${r.line}</b> ${mlabel(r.market)}${r.reference ? ' <span class="tag ref">Ref</span>' : ''}${r.app ? ` <span class="small muted">${r.bookLine === null ? '' : r.bookLine === r.line ? 'Same as book' : `Book ${r.bookLine}`}</span>` : ''}${priced && bk && bk.o !== null ? ` <span class="price small">${odds(bk.o)} / ${odds(bk.u)}</span>` : ''}</div>
-  ${spark(p, r.marketKey, r.line, 10, 300, 34)}
-  <div class="pc-rates">${cell('L5', r.l5)}${cell('L10', r.l10)}${cell('Season', r.season)}${cell(r.isHome === null ? 'vs Opp' : r.isHome ? 'Home' : 'Away', r.isHome === null ? r.vsOpp : r.split)}</div>
-  <div class="small muted pc-why">${proCon(r.why)} ${esc(shortWhy(r))}</div></div>`;
+  <div class="pc-top">${whoCell(r)}${add ? addBtn(r, i) : ''}</div>
+  <div class="pc-pick">${propCell(r, priced)}${proCon(r.why)}</div>
+  ${last10(r, 320, 60)}
+  ${consLine(r)}
+  <div class="lad">${cells.map((w) => `<div class="lad-c"><span class="lad-l">${esc(w.short)}</span>${ladCell(w, r)}</div>`).join('')}</div>
+  <div class="pc-why">${esc(shortWhy(r))}</div></div>`;
 };
 /** First sentence of a text, for people who want the short version. */
 const first = (t) => {
@@ -492,26 +642,24 @@ function shortWhy(r) {
   const x = r.why.list.filter((y) => y.weight > 0 && (dir ? y.dir === dir : y.dir)).sort((a, b) => b.weight - a.weight)[0];
   return x ? gist(x, r.lean) : 'Nothing points clearly either way.';
 }
-const boardRow = (priced, showL20, win, sparkN) => (r, i) => {
-  const p = r.player, b = r.lineRec?.books[0], mv = r.move;
-  const moved = mv ? `<div class="move" data-tip="${esc(`Opened at ${mv.open}, now ${r.line}. ${mv.sharp ? 'A move of 10% or more usually follows news about his role or a teammate, so his earlier games may not describe today.' : 'The hit rates are already measured against the new number.'}`)}">${mv.up ? 'Up' : 'Down'} from ${mv.open}${mv.sharp ? ' <span class="tag w">Big Move</span>' : ''}</div>` : '';
-  const a = addState(r), diff = r.l10.avg - r.line;
+const boardRow = ({ priced, showL20, add = true }) => (r, i) => {
+  const L = ladderOf(r), diff = r.l10.avg - r.line;
   const tips = r.why.list.filter((x) => x.dir && x.weight > 0).slice(0, 3).map((x) => `${x.dir > 0 ? 'Over' : 'Under'}: ${x.label}. ${first(plain(x.text))}`).join(' ');
-  return `<tr class="click" data-href="${rowHref(r)}">
-  <td class="sticky"><div class="who">${face(p)}<b>${esc(p.n)}${injTag(r.injury)}${rsTag(p)}${roleTag(p)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${p.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}</b><span>${whoLine(r)}</span></div></td>
-  <td class="c col-entry"><button class="add ${a.on ? 'on' : ''}" data-add="${i}" data-tip="${esc(a.tip)}" aria-label="${a.on ? 'Remove from entry' : 'Add to entry'}">${a.text}</button></td>
-  <td class="c">${r.star ? `<span class="${r.star <= 25 ? 'star' : 'faint'}">${r.star}</span>` : '<span class="faint">–</span>'}</td>
-  <td>${mlabel(r.market)} ${leanTag(r)}</td>
-  <td class="n"><b>${r.line}</b>${r.reference ? ' <span class="tag ref" data-tip="Reference line built from his own average. No sportsbook line is posted.">Ref</span>' : ''}${r.app ? `<div class="move" data-tip="${esc(r.app)} line. Sportsbook line: ${r.bookLine ?? 'none posted'}.">${r.bookLine === null ? 'No book line' : r.bookLine === r.line ? 'Same as book' : `Book ${r.bookLine}`}</div>` : moved}</td>
-  ${priced ? `<td class="n price detail">${b && b.o !== null ? `${odds(b.o)} / ${odds(b.u)}` : '–'}</td><td class="n detail">${r.mkt ? pct(r.mkt.over) : '–'}</td>` : ''}
-  <td class="c">${spark(r.player, r.marketKey, r.line, sparkN)}</td><td class="c detail">${winCell(r.l5, r, 5)}</td><td class="c simple-only">${{ l5: () => winCell(r.l5, r, 5), l10: () => winCell(r.l10, r, 10), l20: () => winCell(r.l20, r, 20), season: () => hrCell(r.season), vs: () => hrCell(r.vsOpp), split: () => hrCell(r.split) }[win]()}</td><td class="c detail">${winCell(r.l10, r, 10)}</td>${showL20 ? `<td class="c detail">${winCell(r.l20, r, 20)}</td>` : ''}<td class="c">${hrCell(r.season)}</td><td class="c detail">${hrCell(r.vsOpp)}</td><td class="c detail">${hrCell(r.split)}</td>
+  const hc = (w, cls = '') => `<td class="c c-hr${cls}">${ladCell(w, r)}</td>`;
+  return `<tr class="click ${r.lean === 'over' ? 'o' : r.lean === 'under' ? 'u' : ''}" data-href="${rowHref(r)}">
+  <td class="sticky c-player">${whoCell(r)}</td>
+  <td class="c-prop">${propCell(r, priced)}</td>
+  <td class="c-chart">${last10(r)}${consLine(r)}</td>
+  <td class="c c-rank detail">${r.star ? `<span class="${r.star <= 25 ? 'star' : 'faint'}">${r.star}</span>` : '<span class="faint">–</span>'}</td>
+  ${hc(L.l5)}${hc(L.l10)}${showL20 ? hc(L.l20) : ''}${hc(L.season)}${hc(L.vs, ' c-vs')}${hc(L.split, ' detail')}
   <td class="n detail">${f1(r.l10.avg)} <span class="${diff >= 0 ? 'over' : 'under'} small">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}</span></td>
   <td class="c detail">${r.streak.length >= 2 ? `<span class="${r.streak.side}">${r.streak.side === 'over' ? 'O' : 'U'}${r.streak.length}</span>` : '<span class="faint">–</span>'}</td>
   <td class="c detail">${rankCell(r.dvp, r.dvpTeams)}</td>
-  <td class="c" data-tip="${esc(tips || 'No reason points clearly either way.')}">${proCon(r.why)}</td>
-  <td class="simple-only small muted why-short">${esc(shortWhy(r))}</td>
-  ${priced ? `<td class="c detail">${playCell(r)}</td>` : ''}
-  <td class="n detail"><b class="${r.edge >= 0 ? 'over' : 'under'}">${signed(r.edge)}</b></td></tr>`;
+  <td class="c c-why" data-tip="${esc(tips || 'No reason points clearly either way.')}">${proCon(r.why)}</td>
+  <td class="c-main simple-only"><span class="why-short">${esc(shortWhy(r))}</span></td>
+  ${priced ? `<td class="n detail">${r.mkt ? pct(r.mkt.over) : '<span class="faint">–</span>'}</td><td class="c detail">${playCell(r)}</td>` : ''}
+  <td class="n detail"><b class="${r.edge >= 0 ? 'over' : 'under'}">${signed(r.edge)}</b></td>
+  <td class="c c-add col-entry">${add ? addBtn(r, i) : ''}</td></tr>`;
 };
 /** What the add button of a board row shows, given the current entry. */
 function addState(r) {
@@ -656,7 +804,7 @@ function viewPickem() {
   const priced = rows.some((x) => x.p !== null);
   const payNote = priced ? `<p class="note">Payouts assumed for break-even (${esc(PLAYS.asOf)}): ${PLAYS.map((x) => `${esc(x.label)} ${esc(x.pays)}`).join('; ')}. Check the current payouts in your app. Apps change them and can lower them for popular picks.</p>` : '';
   app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} Pick'em Edge</h1>
-  <p class="sub">${manual ? 'Type the line your app shows and see how the player has done against it.' : `The ${esc(app0)} line next to the sportsbook line, with the player's own record at the app's line.`} A different line is only a fact. A pick shows up when his record and the reasons back a side at that line.</p>
+  <p class="key-line">${manual ? 'Type the line your app shows to see his record against it.' : `${esc(app0)} line next to the sportsbook line, with his record at the app's line.`} A different line is a fact, not a pick.</p>
   ${slotBar()}
   <div class="controls">
     ${popSeg()}
@@ -703,7 +851,7 @@ function viewGames() {
   const games = S.live.slate.filter(inSlot).sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
   const side = (g, t, rec, score, ml) => `<div class="team">${S.h.teams[t]?.logo ? `<img src="${esc(S.h.teams[t].logo)}" alt="" onerror="this.remove()">` : ''}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price">${odds(ml)}</span>` : ''}</div>`;
   const mv = (cur, open, fmt = (x) => x) => (open !== null && open !== undefined && cur !== null && open !== cur ? `<div class="move">Opened ${fmt(open)}</div>` : '');
-  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} Games &amp; Odds</h1><p class="sub">Each box runs the same checks on a game: injuries to key players, rest, weather and big line moves. <b class="over">Green</b> means nothing unusual turned up. <b class="under">Red</b> means check before betting. They are warning checks, not predictions.</p>${slotBar()}
+  app.innerHTML = `${stateBanner()}<div class="pagehead"><h1>${LEAGUES[S.league].name} Games &amp; Odds</h1><p class="key-line"><span><i class="sw o"></i>Nothing Unusual</span><span><i class="sw u"></i>Check Before Betting</span><span>Checks on injuries, rest, weather and line moves. Not predictions.</span></p></div>${slotBar()}
   ${games.length ? `<div class="grid g2">${games.map((g) => {
     const o = g.odds, dv = o ? devigTwoWay(o.homeML, o.awayML) : null;
     const sp = (x) => (x > 0 ? `+${x}` : `${x}`);
@@ -741,9 +889,9 @@ function viewDefense(bucketArg) {
   const games = upcoming.filter((g) => inSlot(g));
   const blabel = (k) => T(cfg.dvp.bucketLabels[k]).replace(/^Opposing /, 'vs ');
   teams.sort((a, b) => (sortKey === 'team' ? a.localeCompare(b) : (S.h.dvp[b].b[bucket][sortKey]?.[0] ?? -1) - (S.h.dvp[a].b[bucket][sortKey]?.[0] ?? -1)));
-  app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} Defense vs Position</h1><p class="sub">What each defense gives up per game to ${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}. <b class="over">Green</b> is a generous matchup, <b class="under">red</b> a tough one. Rank 1 allows the least.</p>
+  app.innerHTML = `${stateBanner()}<div class="pagehead"><h1>${LEAGUES[S.league].name} Defense vs Position</h1><p class="key-line"><span>Allowed per game to ${esc(cfg.dvp.bucketLabels[bucket].toLowerCase())}</span><span><i class="sw o"></i>Generous</span><span><i class="sw u"></i>Tough</span><span>Rank 1 allows the least</span></p></div>
   ${slotBar()}
-  <div class="controls"><div class="seg fill" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${esc(blabel(k))}</button>`).join('')}</div>
+  <div class="controls"><div class="seg fill" id="bk">${cfg.dvp.buckets.map((k) => `<button data-v="${k}" class="${k === bucket ? 'on' : ''}">${cfg.dvp.buckets.length > 3 ? `<span class="wide">${esc(blabel(k))}</span><span class="narrow">${esc(k)}</span>` : esc(blabel(k))}</button>`).join('')}</div>
     ${upcoming.length ? `<select id="dvg" aria-label="Game"><option value="all">All Games</option>${games.map((g) => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.away)} @ ${esc(g.home)} · ${esc(when(g.date))}</option>`).join('')}</select>` : ''}
     ${gameId !== 'all' || slotOn ? `<span class="count">${plural(teams.length, 'team')} playing ${gameId !== 'all' ? 'in this game' : 'in this window'}. Ranks are still out of all ${allTeams.length}.</span>` : ''}</div>
   ${teams.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky sort ${sortKey === 'team' ? 'sorted asc' : ''}" data-s="team">Team</th><th data-tip="Next opponent on the schedule">Next</th><th class="n">Games</th>${markets.map((m) => `<th class="n sort ${sortKey === m.key ? 'sorted' : ''}" data-s="${m.key}">${mlabel(m)}</th>`).join('')}</tr></thead><tbody>
@@ -759,7 +907,7 @@ async function viewTrack() {
   let track = null;
   try { track = await D.loadTrack(); } catch { /* shown as empty */ }
   if (S.view !== 'track') return;
-  renderTrack(app, { track, league: S.league, esc, playerHref, faceFor, showStakes: SHOW_STAKES, title: `${LEAGUES[S.league].name} Track Record`, T });
+  renderTrack(app, { track, league: S.league, esc, playerHref, faceFor, showStakes: SHOW_STAKES, title: `${LEAGUES[S.league].name} Track Record`, T, cta: A.isBackend() && isFree() ? A.cta(A.me()) : null });
 }
 
 // ---------- injuries ----------
@@ -799,7 +947,7 @@ function viewInjuries() {
   const dayName = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'long' });
   const scope = mode === 'games' ? `The next ${plural(games.length, 'game')}, ${sameDay ? `all on ${dayName(last.date)}` : `through ${dayName(last.date)}`}.${later ? ` ${plural(later, 'later game')} ${later === 1 ? 'is' : 'are'} under All Teams.` : ''}` : `${plural(byTeam.size, 'team')} with a player listed.`;
   app.innerHTML = `${stateBanner()}<h1>${LEAGUES[S.league].name} Injuries</h1>
-  <p class="sub"><span class="tag u">Out</span> will not play. <span class="tag w">Questionable</span> might. A gold number marks a popular player. When he sits, his teammates usually get more.</p>${slotBar()}
+  <p class="key-line"><span><span class="tag u">Out</span>Will not play</span><span><span class="tag w">Questionable</span>Might play</span><span><span class="star">7</span> Popularity rank</span></p>${slotBar()}
   <div class="controls">${games.length ? `<div class="seg fill" id="im"><button data-v="games" class="${mode === 'games' ? 'on' : ''}">By Game</button><button data-v="teams" class="${mode === 'teams' ? 'on' : ''}">All Teams</button></div>` : ''}
   ${OFF ? `<div class="seg fill" id="ioff"><button data-v="1" class="${offOnly ? 'on' : ''}">Offense Only</button><button data-v="0" class="${offOnly ? '' : 'on'}">All Positions</button></div>` : ''}<span class="count">${scope}</span></div>
   ${mode === 'games' ? games.map((g) => `<div class="panel inj-game"><div class="inj-head"><span class="inj-match">${logo(g.away)}<b>${esc(g.away)}</b><span class="muted">@</span>${logo(g.home)}<b>${esc(g.home)}</b></span><span class="muted small">${esc(when(g.date))}${g.odds?.details ? ` · ${esc(g.odds.details)}` : ''}${g.odds?.total ? ` · Total ${g.odds.total}` : ''}</span></div><div class="inj-cols">${team(g.away)}${team(g.home)}</div></div>`).join('')
@@ -896,17 +1044,39 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   const rate = sum.rate === null ? null : side === 'under' ? 1 - sum.rate : sum.rate;
   const mini = (m) => { const on = m.key === market.key, g = D.relevantGames(S.h, p, m.key), ml = on ? line : D.playerLines(S.live, p, m.key).find((l) => l.main)?.line ?? D.referenceLine(g); const sm = D.summarize(g.slice(0, 10), ml); return `<div class="mini ${on ? 'on' : ''}" data-m="${m.key}"><div class="mini-h"><b>${mlabel(m)}</b><span class="muted small">Line ${ml ?? '–'}</span></div>${spark(p, m.key, ml, 10, 190, 44, on ? lc : '')}<div class="small muted">Avg ${f1(sm.avg)} · Over ${sm.hits} of ${sm.hits + sm.misses}</div></div>`; };
   const reasonSide = (x) => (x.dir ? (x.dir < 0 ? 'under' : 'over') : side);
-  app.innerHTML = `<a class="backlink" href="${backTarget()}" data-back>${esc(backLabel())}</a><div class="phead"><img class="shot" src="${shot}" alt="" onerror="this.remove()"><div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
-    <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div>
+  // The ladder: the same cells as the board. Each one is also the switch for what the chart shows.
+  const ladder = D.ladderFor(all, line, { opp });
+  const want = st.vs ? 'vs' : st.split !== 'all' ? st.split : st.range === 'all' ? 'season' : `l${st.range}`, active = ladder.some((w) => w.key === want) ? want : 'season';
+  const narrowed = st.vs || st.split !== 'all' || mateOff || st.script !== 'all' || st.full || st.qb;
+  // The chart's heading says what happened in the games drawn, for the lean's side (or the side that happened more).
+  const hSide = why && why.verdict !== 'none' ? side : sum.hits >= sum.misses ? 'over' : 'under', hHits = hSide === 'over' ? sum.hits : sum.misses, hN = sum.hits + sum.misses + (sum.pushes || 0);
+  const winLabel = [st.vs ? `vs ${opp}` : st.split !== 'all' ? `${T(st.split)} games` : st.range === 'all' ? 'This season' : `Last ${Math.min(st.range, shown.length || st.range)} games`, mateOff ? `without ${mateOff.mate.n}` : '', st.script !== 'all' ? (st.script === 'blow' ? 'blowouts' : 'close games') : '', st.full ? 'full games' : '', st.qb ? `with ${qb.p.n}` : ''].filter(Boolean).join(' · ');
+  const headline = hN ? `<span class="${hSide}">${T(hSide)} ${line}</span> in ${hHits} of ${!narrowed && st.range !== 'all' ? `last ${hN}` : plural(hN, 'game')}` : `${mlabel(market)} · Line ${line}`;
+  app.innerHTML = `<div class="ptop"><a class="backlink" href="${backTarget()}" data-back>${esc(backLabel())}</a><div class="phead">${shotBox(p)}<div><h1>${esc(p.n)}${injTag(inj)}${rsTag(p)}${roleTag(p)}</h1>
+    <div class="meta">${logo(p.t)}${esc(S.h.teams[p.t]?.name || p.t)}${p.p ? ` · ${esc(p.p)}` : ''} · ${plural(all.length, 'game')}${game ? ` · Next ${ha(game.home === p.t, opp)} ${esc(when(game.date))}` : ''}${qbGuess ? ` · <span data-tip="Inferred. No feed publishes starters, but he is the only ${esc(p.t)} quarterback the sportsbook has posted passing lines for.">Likely QB ${esc(qbGuess.p.n)}</span>` : ''}</div>${inj ? `<div class="small warn">${esc(inj.note)}</div>` : ''}</div></div></div>
   ${gameBar(game, p, why, market)}
-  <div class="chips statchips">${markets.map((m) => `<span class="chip ${m.key === market.key ? 'on' : ''}" data-m="${m.key}">${mlabel(m)}</span>`).join('')}</div>
-  <div class="controls">
-    <label>Line <span class="stepper"><button id="dn" aria-label="Lower line">−</button><input id="ln" type="number" step="0.5" inputmode="decimal" value="${line}" aria-label="Line"><button id="up" aria-label="Raise line">+</button></span></label>
-    ${main ? `<span class="chip app ${src === 'book' ? 'on' : ''}" style="--ac:${BOOK_COLOR}" data-l="${main.line}" data-src="book" data-tip="${esc(main.books[0].b)}'s line${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `. Opened at ${main.open.line}.` : ''}">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? `<span class="detail">&nbsp;· ${odds(main.books[0].o)} / ${odds(main.books[0].u)}</span>` : ''}</span>` : ''}${appLines.map((a) => `<span class="chip app ${src === a.app ? 'on' : ''}" style="--ac:${appStyle(a.app)[0]}" data-l="${a.line}" data-src="${esc(a.app)}" data-tip="${esc(a.app)}'s line${appsOld() ? ', from an old pull. Confirm it in the app' : ''}. Tap to measure the chart and every hit rate against it.">${appBadge(a.app)}${esc(appShort(a.app))} ${a.line}</span>`).join('')}${main || appLines.length ? '' : lockedP ? '<span class="tag ref" data-tip="The posted lines for this game are part of Premium. The chart below is measured against a reference line built from his recent average. Type any line to measure him against it.">Reference Line</span>' : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is built from his recent average.">Reference Line</span>'}${appLines.length && appsOld() ? '<span class="tag w" data-tip="Pick\'em lines are from an old pull.">Old line, confirm in the app</span>' : ''}
-    ${rowNow ? `<span class="entry-add"><span class="lbl">Add to Entry</span><div class="seg" id="addleg">${['over', 'under'].map((v) => `<button data-v="${v}" class="${legHere?.side === v ? `on ${v[0]}` : ''}" data-tip="${legHere?.side === v ? 'In your entry. Click to remove.' : `Add ${esc(p.n)} ${v} ${line} ${mlabel(market)} to your entry`}">${T(v)}</button>`).join('')}</div></span>` : ''}
-  </div>
-  ${lockedP ? lockPanel('Lines, Lean and Reasons Are Locked', `${esc(game.away)} @ ${esc(game.home)} is not a free game. His game log and charts below are free, measured against a reference line from his own average. Premium adds the posted lines, line history, the lean and the reasons behind it for every game.`) : ''}
+  <div class="statrow" id="statrow" role="group" aria-label="Stat">${markets.map((m) => `<button type="button" class="${m.key === market.key ? 'on' : ''}" data-m="${m.key}" aria-pressed="${m.key === market.key}">${mlabel(m)}</button>`).join('')}</div>
+  <div class="pgrid">
+  <div class="panel chartbox" style="${lc ? `--lc:${lc}` : ''}" data-gp="${group}|${id}|${market.key}|${line}">
+    <div class="ch-head"><div class="ch-title"><span class="lbl">${esc(winLabel)}</span><h2>${headline}</h2></div>
+      <div class="ch-line">
+<label>Line <span class="stepper"><button id="dn" aria-label="Lower line">−</button><input id="ln" type="number" step="0.5" inputmode="decimal" value="${line}" aria-label="Line"><button id="up" aria-label="Raise line">+</button></span></label>
+${main ? `<button type="button" class="chip app ${src === 'book' ? 'on' : ''}" style="--ac:${BOOK_COLOR}" data-l="${main.line}" data-src="book" data-tip="${esc(main.books[0].b)}'s line${main.open?.line !== null && main.open?.line !== undefined && main.open.line !== main.line ? `. Opened at ${main.open.line}.` : ''}">${esc(main.books[0].b)} ${main.line}${main.books[0].o !== null ? `<span class="detail">&nbsp;· ${odds(main.books[0].o)} / ${odds(main.books[0].u)}</span>` : ''}</button>` : ''}${appLines.map((a) => `<button type="button" class="chip app ${src === a.app ? 'on' : ''}" style="--ac:${appStyle(a.app)[0]}" data-l="${a.line}" data-src="${esc(a.app)}" data-tip="${esc(a.app)}'s line${appsOld() ? ', from an old pull. Confirm it in the app' : ''}. Tap to measure the chart and every hit rate against it.">${appBadge(a.app)}${esc(appShort(a.app))} ${a.line}</button>`).join('')}${main || appLines.length ? '' : lockedP ? '<span class="tag ref" data-tip="The posted lines for this game are part of Premium. The chart below is measured against a reference line built from his recent average. Type any line to measure him against it.">Reference Line</span>' : '<span class="tag ref" data-tip="No sportsbook line is posted. This starting line is built from his recent average.">Reference Line</span>'}${appLines.length && appsOld() ? '<span class="tag w" data-tip="Pick\'em lines are from an old pull.">Old line, confirm in the app</span>' : ''}
+      </div></div>
+    <div class="ch-filters">
+${S.league !== 'mlb' ? `<div class="seg" id="sc">${[['all', 'Any Score'], ['blow', 'Blowouts'], ['close', 'Close Games']].map(([v, l]) => `<button data-v="${v}" class="${st.script === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
+${lowN ? `<button type="button" class="chip tog ${st.full ? 'on' : ''}" id="fullonly" data-tip="Leave out ${plural(lowN, 'low-usage game')}: he left early, played mop-up duty or had no real role. ${esc(all.filter((x) => x.low).map((x) => `${day(x.game.d)}: ${x.low.replace('Low-usage game: ', '')}`).join(' '))}">Full Games Only</button>` : ''}
+${qb ? `<button type="button" class="chip tog ${st.qb ? 'on' : ''}" id="qbonly" data-tip="Only the ${qbGames} games in which ${esc(qb.p.n)} threw the most passes for ${esc(p.t)}. He is the likely starter: inferred from posted passing lines, not confirmed.">With ${esc(qb.p.n)} at QB</button>` : ''}
+${mates.map((t) => `<button type="button" class="chip tog ${st.without === t.mate.id ? 'on' : ''}" data-wo="${t.mate.id}" data-tip="Only games ${esc(t.mate.n)} did not play (${esc(t.inj.status)})">Without ${esc(t.mate.n)}</button>`).join('')}
+    </div>
+    ${shown.length ? `${bars([...shown].reverse().map((x) => ({ v: x.v, low: x.low, tick: `${x.home ? 'vs ' : '@'}${x.opp}`, tickCls: x.home ? 'cl-h' : 'cl-a', sub: day(x.game.d), attr: `data-gx="${x.gi}"` })), { line, avg: sum.avg, label: `${owner ? `${appShort(owner)} ` : ''}${line}`, aria: `${p.n}, ${market.label}, game by game against a line of ${line}` })}
+    <div class="legend"><span><i></i>${owner ? `${esc(appShort(owner))} line` : 'Line'} ${line}</span><span><i class="avg"></i>Average ${f1(sum.avg)}</span><span><i class="h"></i>Home</span><span><i class="a"></i>Away</span>${shown.some((x) => x.low) ? '<span><i class="low"></i>Low-usage game</span>' : ''}<span>Oldest to newest. Hover or tap a bar for that game.</span></div>` : empty('No Games Match', 'Loosen the game filters above.')}</div>
+  <div class="pside">
+  ${lockedP ? lockPanel('Lines, Lean and Reasons Are Locked', `${esc(game.away)} @ ${esc(game.home)} is not a free game. His game log and charts below are free, measured against a reference line from his own average. Premium adds the posted lines, the lean and the reasons behind it for every game.`) : ''}
   ${why ? `<div class="bottomline bl-${why.verdict}"><b>${why.verdict === 'none' ? 'No Clear Pick' : `${T(side)} ${line} ${mlabel(market)}`}</b><span>${why.verdict === 'none' ? (why.held ? esc(sentence(why.held)) : `${plural(why.pro, 'reason')} for the over, ${why.con} for the under. Nothing separates them.`) : `${plural(nFor, 'reason')} for, ${nAgainst} against. ${topReason ? esc(gist(topReason, side)) : ''}${graded < 8 ? ` <b class="warn">Small sample: only ${plural(graded, 'game')} to go on.</b>` : ''}`}${check && !SHOW_STAKES ? ` <span class="pricecheck">Price check, ${check.side}: ${priceCheck(check).replace(/^E/, 'e')}.</span>` : ''}${SHOW_STAKES && rowNow?.bet?.units ? ` <b class="over">Suggested: ${rowNow.bet.units}u ${rowNow.bet.side}.</b>` : ''}</span></div>` : ''}
+    <div class="panel plad"><div class="plad-h"><span class="lbl">Over ${line} · Tap a Stretch to Chart It</span></div><div class="plad-g">${ladder.map((w) => `<button type="button" class="lad-c${w.key === active ? ' on' : ''}" data-lad="${w.key}" aria-pressed="${w.key === active}"><span class="lad-l">${esc(w.label)}</span>${hrCell(w.stats)}</button>`).join('')}</div></div>
+    ${rowNow ? `<span class="entry-add"><span class="lbl">Add to Entry</span><div class="seg" id="addleg">${['over', 'under'].map((v) => `<button data-v="${v}" class="${legHere?.side === v ? `on ${v[0]}` : ''}" data-tip="${legHere?.side === v ? 'In your entry. Click to remove.' : `Add ${esc(p.n)} ${v} ${line} ${mlabel(market)} to your entry`}">${T(v)}</button>`).join('')}</div></span>` : ''}
+  </div></div>
   <div class="tiles">
     ${why ? `<div class="tile${tone(why.verdict === 'over' ? 1 : why.verdict === 'under' ? -1 : 0)}" data-tip="The one lean for this prop: every reason below weighed together. The board shows the same lean."><label>Lean</label><b>${why.verdict === 'none' ? 'No Lean' : T(why.verdict)}</b><small>${why.pro} for the over, ${why.con} for the under</small></div>` : ''}
     <div class="tile${tone(sum.rate === null ? 0 : sum.rate >= 0.55 ? 1 : sum.rate <= 0.45 ? -1 : 0)}" data-tip="How often he finished ${side} ${line} in the games charted below"><label>${T(side)} ${line}</label><b>${pct(rate)}</b><small>${side === 'under' ? sum.misses : sum.hits} of ${sum.hits + sum.misses}${sum.pushes ? ` · ${plural(sum.pushes, 'tie')}` : ''}</small></div>
@@ -917,17 +1087,6 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
     ${check ? (SHOW_STAKES ? `<div class="tile${tone(check.units ? 1 : 0)}"><label>Bet Sizing</label><b>${check.units ? `${check.units}u ${check.side}` : 'Pass'}</b><small>${check.units ? `Risk ${money(check.units * 10)} per $1,000` : esc(check.stop || 'the edge is too small')}</small></div>` : `<div class="tile" data-tip="${esc(`${T(check.side)} at ${odds(check.price)} (${check.book}). The estimate is his season record pulled toward the market. A check on the price, not a recommendation.`)}"><label>Price Check</label><b>${pct(check.prob)}</b><small>Needed ${pct(check.breakEven, 1)} at <span class="price">${odds(check.price)}</span> ${check.side}</small></div>`) : ''}
     ${dvp && !repOk ? `<div class="tile${tone(dvp[1] > S.h.dvpTeams * 2 / 3 ? 1 : dvp[1] <= S.h.dvpTeams / 3 ? -1 : 0)}" data-tip="Green means this defense gives up a lot of this stat. Red means it gives up little."><label>${esc(opp)} Allows</label><b>${dvp[0].toFixed(1)}</b><small>Rank ${dvp[1]} of ${S.h.dvpTeams}</small></div>` : ''}
   </div>
-  <div class="controls filters"><span class="lbl">Games</span>
-    <div class="seg" id="rg">${[5, 10, 20, 'all'].filter((v) => v === 'all' || v === 5 || all.length > (v === 10 ? 5 : 10)).map((v) => `<button data-v="${v}" class="${String(st.range) === String(v) ? 'on' : ''}">${v === 'all' ? 'Season' : `L${v}`}</button>`).join('')}</div>
-    <div class="seg" id="sp">${['all', 'home', 'away'].map((v) => `<button data-v="${v}" class="${st.split === v ? 'on' : ''}">${T(v)}</button>`).join('')}</div>
-    ${S.league !== 'mlb' ? `<div class="seg" id="sc">${[['all', 'Any Score'], ['blow', 'Blowouts'], ['close', 'Close Games']].map(([v, l]) => `<button data-v="${v}" class="${st.script === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
-    ${opp ? `<span class="chip ${st.vs ? 'on' : ''}" id="vs">vs ${esc(opp)} Only</span>` : ''}
-    ${lowN ? `<span class="chip ${st.full ? 'on' : ''}" id="fullonly" data-tip="Leave out ${plural(lowN, 'low-usage game')}: he left early, played mop-up duty or had no real role. ${esc(all.filter((x) => x.low).map((x) => `${day(x.game.d)}: ${x.low.replace('Low-usage game: ', '')}`).join(' '))}">Full Games Only</span>` : ''}
-    ${qb ? `<span class="chip ${st.qb ? 'on' : ''}" id="qbonly" data-tip="Only the ${qbGames} games in which ${esc(qb.p.n)} threw the most passes for ${esc(p.t)}. He is the likely starter: inferred from posted passing lines, not confirmed.">With ${esc(qb.p.n)} at QB</span>` : ''}
-    ${mates.map((t) => `<span class="chip ${st.without === t.mate.id ? 'on' : ''}" data-wo="${t.mate.id}" data-tip="Only games ${esc(t.mate.n)} did not play (${esc(t.inj.status)})">Without ${esc(t.mate.n)}</span>`).join('')}
-  </div>
-  <div class="panel pad chartbox" style="${lc ? `--lc:${lc}` : ''}" data-gp="${group}|${id}|${market.key}|${line}">${shown.length ? `${bars([...shown].reverse().map((x) => ({ v: x.v, low: x.low, tick: `${x.home ? 'vs ' : '@'}${x.opp}`, tickCls: x.home ? 'cl-h' : 'cl-a', sub: day(x.game.d), attr: `data-gx="${x.gi}"` })), { line, avg: sum.avg, label: `${owner ? `${appShort(owner)} ` : ''}${line}`, aria: `${p.n}, ${market.label}, game by game against a line of ${line}` })}
-    <div class="legend"><span><i></i>${owner ? `${esc(appShort(owner))} line` : 'Line'} ${line}</span><span><i class="avg"></i>Average ${f1(sum.avg)}</span><span><i class="h"></i>Home</span><span><i class="a"></i>Away</span>${shown.some((x) => x.low) ? '<span><i class="low"></i>Low-usage game</span>' : ''}<span>Oldest to newest. Hover or tap a bar for that game.</span></div>` : empty('No Games Match', 'Loosen the game filters above.')}</div>
   <div class="section"><h2>Every Stat, Last 10 Games</h2>
   <div class="minis">${markets.filter((m) => m.key === market.key || hasLine(m) || recorded(m)).map(mini).join('')}</div></div>
   ${repOk ? oppPanel(rep, p, market, line, owner, lc) : ''}
@@ -949,11 +1108,10 @@ function viewPlayer(group, id, marketKey, lineArg, srcArg) {
   $('#up').onclick = () => go(market.key, snap(line + (Number.isInteger(line) ? 0.5 : 1)));
   $('#ln').onchange = (ev) => { const v = Number(ev.target.value); if (ev.target.value !== '' && Number.isFinite(v) && v >= 0) go(market.key, v); };
   app.querySelectorAll('[data-m]').forEach((el) => { el.onclick = () => go(el.dataset.m); });
+  { const on = $('#statrow .on'), row = $('#statrow'); if (on && row) row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
   app.querySelectorAll('[data-l]').forEach((el) => { el.onclick = () => { if (el.dataset.src) { if (el.dataset.src !== 'book') { S.app = el.dataset.src; store.set('app', S.app); } if (Number(el.dataset.l) === line) { viewPlayer(group, id, market.key, line, el.dataset.src); history.replaceState(null, '', playerHref(p, market.key, line, el.dataset.src)); return; } } go(market.key, el.dataset.l, el.dataset.src); }; });
   const set = (fn) => () => { fn(); again(); };
-  $('#rg').onclick = (ev) => { const v = ev.target.dataset.v; if (v) { st.range = v === 'all' ? 'all' : Number(v); again(); } };
-  $('#sp').onclick = (ev) => { if (ev.target.dataset.v) { st.split = ev.target.dataset.v; again(); } };
-  if ($('#vs')) $('#vs').onclick = set(() => { st.vs = !st.vs; if (st.vs) st.range = 'all'; });
+  app.querySelectorAll('[data-lad]').forEach((el) => { el.onclick = set(() => { const k = el.dataset.lad; st.vs = k === 'vs'; st.split = k === 'home' || k === 'away' ? k : 'all'; st.range = /^l\d+$/.test(k) ? Number(k.slice(1)) : 'all'; }); });
   if ($('#fullonly')) $('#fullonly').onclick = set(() => { st.full = !st.full; if (st.full) st.range = 'all'; });
   if ($('#qbonly')) $('#qbonly').onclick = set(() => { st.qb = !st.qb; if (st.qb) st.range = 'all'; });
   if ($('#addleg')) $('#addleg').onclick = (ev) => { const v = ev.target.dataset.v; if (v) { toggleLeg(rowNow, v); again(); } };
@@ -986,7 +1144,7 @@ function axis(peak) {
 function bars(items, { line, avg = null, label = '', aria = '' }) {
   const phone = PHONE.matches, n = items.length;
   // Desktop keeps a right margin for the line's label; a phone has no room, so the label sits above the plot.
-  const W = phone ? 420 : 1200, H = phone ? 250 : 330, L = phone ? 30 : 40, R = phone ? 8 : Math.max(48, 14 + label.length * 7.4), T0 = 30, B = 42;
+  const W = phone ? 420 : 1000, H = phone ? 270 : 340, L = phone ? 30 : 40, R = phone ? 8 : Math.max(48, 14 + label.length * 7.4), T0 = 30, B = 42;
   const { top, ticks } = axis(Math.max(line ?? 0, ...items.map((x) => x.v), 1) * 1.04);
   const y = (v) => T0 + (H - T0 - B) * (1 - v / top), step = (W - L - R) / n, bw = Math.min(phone ? 30 : 56, step * 0.7);
   const labels = step >= (phone ? 34 : 44), vals = step >= (phone ? 24 : 30), ly = y(line);
@@ -1000,7 +1158,7 @@ function bars(items, { line, avg = null, label = '', aria = '' }) {
 
 // ---------- calculators + how it works ----------
 function viewTools() {
-  app.innerHTML = `<h1>Calculators</h1><p class="sub">The same math the site uses, for numbers you type in. Prices are American odds.</p><div class="grid g2">
+  app.innerHTML = `<div class="pagehead"><h1>Calculators</h1><p class="key-line">The site's own math, for numbers you type in. Prices are American odds.</p></div><div class="grid g2">
   <div class="panel pad tool"><h2>Remove the Vig</h2><div class="row"><label>Over Price<input id="va" value="-120" inputmode="text"></label><label>Under Price<input id="vb" value="+100" inputmode="text"></label></div><div class="out" id="vout"></div></div>
   <div class="panel pad tool"><h2>Expected Value</h2><div class="row"><label>Your Price<input id="ep" value="+105" inputmode="text"></label><label>Win Chance %<input id="ew" value="52" inputmode="decimal"></label></div><div class="out" id="eout"></div></div>
   <div class="panel pad tool"><h2>Pick'em Entry</h2><div class="row"><label>Win Chance % per Pick, Comma Separated<input id="pl" value="58, 57, 60" class="widein" inputmode="text"></label><label>Payout Multiplier<input id="pm" value="5" inputmode="decimal"></label></div><div class="out" id="pout"></div></div>
@@ -1027,7 +1185,7 @@ function viewAbout() {
   <p class="sub">Speedy Sports Props is a research tool. It puts a player's record against a line next to the things that could change it today, so you can make a better-informed decision. It does not predict games and it does not promise profit.</p>
   <h2>Five Steps</h2>
   <ol class="steps">
-    <li><b>Props Board.</b> Every posted prop with how often the player has cleared the line. Overs are listed first, unders last. Strongest Cases at the top are the props with the most reasons pointing one way.</li>
+    <li><b>Props Board.</b> Every posted prop with his last 10 games drawn against the line and how often he has cleared it. It opens on Most Consistent. Tap a game on the slate strip to see only that game. Strongest Cases at the top are the props with the most reasons pointing one way.</li>
     <li><b>Tap a player.</b> Read the one-line verdict, look at the chart, then the reasons. The panel below the chart shows what his opponent has allowed to players at his position.</li>
     <li><b>Pick'em Edge.</b> Your app's line next to the sportsbook's, with his record at the app's line.</li>
     <li><b>Injuries</b> and <b>Games &amp; Odds.</b> Check both before you commit. A star sitting out changes his teammates' numbers.</li>
@@ -1036,6 +1194,12 @@ function viewAbout() {
   <h2>Colour Key</h2>
   <div class="key">${key.map(([c, t]) => `<div><i style="background:${c}"></i>${t}</div>`).join('')}</div>
   <p>Each pick'em app also keeps its own badge colour, and its line is drawn in that colour on the charts. Game boxes read Nothing Unusual, Mixed or Check Before Betting. They are warning checks on injuries, rest, weather and line moves, not predictions.</p>
+  <h2>Reading the Board</h2>
+  <p><b>Last 10 Games</b> is the bar chart on every row: one bar a game, oldest on the left, newest on the right. A green bar went over the line, a red bar went under, and the dashed line is the line itself. The words under it say what happened, such as "Over in 8 of last 10". They describe the past and predict nothing.</p>
+  <p><b>The percentage cells</b> (L5, L10, L20, Season, vs Opp) are how often he went over in that stretch, with hits over games underneath. The colour is the over rate:</p>
+  <div class="heat-steps">${[['sm2', '20', '2/10', '30% or less'], ['sm1', '40', '4/10', '31 to 44%'], ['s0', '50', '5/10', '45 to 59%'], ['s1', '60', '6/10', '60 to 69%'], ['s2', '80', '8/10', '70% or more']].map(([c, p, n, cap]) => `<div><span class="hr ${c}"><b>${p}<i>%</i></b><small>${n}</small></span><span class="cap">${cap}</span></div>`).join('')}</div>
+  <p>Fewer than three games shows a dash and no colour. A strong red cell is a strong record for the under, not a bad prop.</p>
+  <p><b>Most Consistent</b>, the board's default order, lists only props with a lean and at least 8 games, ranked by how often the last 10 went the lean's way. Ties go to the last 5, then the season. <b>Strongest Case</b> ranks by the weight of all the reasons together. <b>Most Popular</b> shows every prop, the most-used players first.</p>
   <h2>What the Terms Mean</h2>
   <dl class="terms">
     <dt>Hit Rate</dt><dd>How often he went over the line in that stretch of games. Ties are left out. Samples under three games are shown without colour.</dd>

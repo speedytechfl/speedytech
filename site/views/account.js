@@ -290,7 +290,6 @@ const FEATURES = (n) => [
   ['Strongest Cases', false, 'The props with the most reasons pointing one way'],
   ["Pick'em Edge and My Entries", false, "App lines against sportsbook lines, and an entry builder"],
   ['Defense vs Position', false, 'What each defense allows, ranked'],
-  ['Line History', false, 'Where a line opened and how it moved'],
   ['Game-Window Filters', false, 'Early, afternoon and night slates'],
 ];
 
@@ -314,7 +313,7 @@ export function renderPricing(el, ctx) {
         <span class="lbl" id="pr-free">Free</span>
         <div class="pr-price">$0</div>
         <p class="pr-what">No account needed. ${freeGames ? `${freeGames}, with the lines, leans and reasons.` : 'Track Record, Injuries and Games.'}</p>
-        <div class="pr-act">${u ? '' : '<a class="btn big" href="#/">Open the Board</a>'}</div>
+        <div class="pr-act">${u ? '' : '<a class="btn big" href="#/board">Open the Board</a>'}</div>
       </section>
       <section class="panel pr-col premium" aria-labelledby="pr-prem">
         <span class="lbl" id="pr-prem">Premium</span>

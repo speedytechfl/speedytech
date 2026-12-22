@@ -8,8 +8,8 @@
 // 2. The data files are kept in their own cache, keyed by file name only (no cookie, no token).
 //    When the plan changes or the user signs out the page says so, and every stored file that
 //    the server cuts differently per plan is thrown away.
-const CACHE = 'ssp-v2';
-const DATA = 'ssp-data-v2';
+const CACHE = 'ssp-v3';
+const DATA = 'ssp-data-v3';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'lib/account.js', 'views/track.css', 'views/track.js', 'views/account.css', 'views/account.js', 'views/legal.js', 'app.webmanifest', 'icons/icon-192.png'];
 const API = new URL('api/', self.registration.scope).pathname;
 const NAME = /^[a-z0-9-]{1,40}$/;
@@ -22,8 +22,9 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== DATA).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// The files every plan gets unchanged. Any other data file is treated as cut per plan.
-const SAME_FOR_ALL = new Set(['meta', 'track', 'nfl', 'nba', 'mlb']);
+// The files every plan gets unchanged. Any other data file is treated as cut per plan:
+// the live files, and the track record (open picks on locked games are held back from free visitors).
+const SAME_FOR_ALL = new Set(['meta', 'nfl', 'nba', 'mlb']);
 
 // The page says when the stored data files no longer match the visitor's plan.
 self.addEventListener('message', (e) => {

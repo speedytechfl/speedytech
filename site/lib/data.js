@@ -847,3 +847,70 @@ export function topPlays(allRows, n = 6) {
   out.sort((x, y) => (sideOf(x) === 'over' ? 0 : 1) - (sideOf(y) === 'over' ? 0 : 1));
   return { rows: out, staked: staked.length > 0 };
 }
+
+// ---------- hit-rate ladder (display helpers, read-only) ----------
+/**
+ * Heat step for an over rate, on the whole percent that is shown: 2 = 70 and up, 1 = 60 to 69,
+ * 0 = 45 to 59, -1 = 31 to 44, -2 = 30 and under. Null when there are fewer than three graded
+ * games, which is too few to colour.
+ */
+export function heatStep(stats) {
+  if (!stats || stats.rate === null || stats.rate === undefined || stats.hits + stats.misses < 3) return null;
+  const p = Math.round(stats.rate * 100);
+  return p >= 70 ? 2 : p >= 60 ? 1 : p >= 45 ? 0 : p >= 31 ? -1 : -2;
+}
+
+/**
+ * Every hit-rate window of a board row, in the order the board shows them. Nothing is computed
+ * here: these are the row's own numbers. `repeats` marks a last-N window that already covers his
+ * whole season, so it would only say what the Season column says.
+ */
+export function rateLadder(row) {
+  const last = (key, size) => ({ key, label: `L${size}`, short: `L${size}`, size, stats: row[key], repeats: row.games <= size });
+  return [
+    last('l5', 5), last('l10', 10), last('l20', 20),
+    { key: 'season', label: 'Season', short: 'SZN', size: 0, stats: row.season, repeats: false },
+    { key: 'vs', label: row.opp ? `vs ${row.opp}` : 'vs Opp', short: row.opp ? `vs ${row.opp}` : 'vs Opp', size: 0, stats: row.vsOpp, repeats: false },
+    { key: 'split', label: row.isHome === null ? 'Home / Away' : row.isHome ? 'Home' : 'Away', short: row.isHome === null ? 'H/A' : row.isHome ? 'Home' : 'Away', size: 0, stats: row.split, repeats: false },
+  ];
+}
+
+/**
+ * The same windows for any list of games (newest first) against any line: the player page's
+ * ladder. A last-N window is listed only when it is shorter than the season it is cut from
+ * (the last 5 always is). `opp` adds the head-to-head window.
+ */
+export function ladderFor(games, line, { opp = null } = {}) {
+  const out = [5, 10, 20].filter((n) => n === 5 || games.length > n / 2).map((n) => ({ key: `l${n}`, label: `L${n}`, size: n, games: games.slice(0, n) }));
+  out.push({ key: 'season', label: 'Season', size: 0, games });
+  if (opp) out.push({ key: 'vs', label: `vs ${opp}`, size: 0, games: games.filter((x) => x.opp === opp) });
+  out.push({ key: 'home', label: 'Home', size: 0, games: games.filter((x) => x.home) }, { key: 'away', label: 'Away', size: 0, games: games.filter((x) => !x.home) });
+  return out.map((w) => ({ key: w.key, label: w.label, size: w.size, stats: summarize(w.games, line) }));
+}
+
+// ---------- recent consistency (display helpers, read-only) ----------
+/**
+ * What his last games did against this line, in plain words: "Over in 8 of last 10".
+ * It speaks for the lean's side, or for the side that happened more when there is no lean.
+ * It states what happened and predicts nothing.
+ */
+export function consistency(row) {
+  const st = row.l10;
+  const n = st ? st.hits + st.misses + (st.pushes || 0) : 0;
+  if (!n) return null;
+  const side = row.lean === 'over' || row.lean === 'under' ? row.lean : st.hits >= st.misses ? 'over' : 'under';
+  const hits = side === 'over' ? st.hits : st.misses;
+  const run = row.streak && row.streak.side === side && row.streak.length >= 4 ? row.streak.length : 0;
+  const word = side === 'over' ? 'Over' : 'Under';
+  const text = n < 3 ? `${word} in ${hits} of ${n} so far` : `${word} in ${hits} of last ${n}`;
+  return { side, hits, n, run, text, runText: run ? `${run} straight` : '' };
+}
+/**
+ * The "Most Consistent" order: last-10 hit rate toward the lean's side, then last 5, then the season.
+ * Null for a prop with no lean or fewer than 8 games: those are left out of that order.
+ */
+export function steadyScore(row) {
+  if ((row.lean !== 'over' && row.lean !== 'under') || row.games < 8) return null;
+  const toward = (st) => (st && st.rate !== null && st.rate !== undefined ? (row.lean === 'over' ? st.rate : 1 - st.rate) : 0);
+  return Math.round(toward(row.l10) * 1000) * 1e6 + Math.round(toward(row.l5) * 1000) * 1e3 + Math.round(toward(row.season) * 1000);
+}

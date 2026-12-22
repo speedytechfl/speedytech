@@ -47,23 +47,32 @@ const day = (iso) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
 };
 
-export function renderTrack(el, { track, league, esc, playerHref, faceFor = null, showStakes = false, title, T = (s) => s } = {}) {
+/** The one colour rule for a record: green only above break-even on enough picks, red only under 50% on enough picks. */
+export const accuracyClass = (s) => (!s || !s.enough || s.accuracy === null || s.accuracy === undefined ? '' : s.accuracy >= breakEven(PLAYS[0]) ? 'over' : s.accuracy < 0.5 ? 'under' : '');
+const LOCK = '<svg class="lk" viewBox="0 0 12 14" aria-hidden="true"><path d="M3.4 6.2V4.1a2.6 2.6 0 0 1 5.2 0v2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="1.4" y="6" width="9.2" height="7" rx="1.6" fill="currentColor"/></svg>';
+
+/**
+ * cta: { href, label } for a visitor who is not premium (accounts backend only). The server holds back
+ * open picks on locked games from free visitors and says how many in track.access; everything graded is sent to everyone.
+ */
+export function renderTrack(el, { track, league, esc, playerHref, faceFor = null, showStakes = false, title, T = (s) => s, cta = null } = {}) {
   esc ||= (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ENOUGH = track?.enough || ENOUGH_DEFAULT, BE = breakEven(PLAYS[0]);
   const name = LEAGUE_NAMES[league] || (league || '').toUpperCase();
   const KIND = { staked: showStakes ? 'Staked' : 'Price Backed', top: 'Strongest Cases', lean: 'Other Leans' };
-  const ctx = { league, esc, playerHref, faceFor, showStakes, T, KIND };
+  const access = track?.access && track.access.tier === 'free' ? track.access : null;
+  const ctx = { league, esc, playerHref, faceFor, showStakes, T, KIND, cta, lockedPending: Number(access?.lockedPending) || 0 };
 
   // Green: above break-even on enough picks. Red: under 50% on enough picks. Otherwise neutral.
-  const cls = (s) => (!s || !s.enough || s.accuracy === null ? '' : s.accuracy >= BE ? 'over' : s.accuracy < 0.5 ? 'under' : '');
+  const cls = accuracyClass;
   const acc = (s) => (!s || !s.n ? '<span class="muted">No results yet</span>'
     : `<b class="${cls(s)}">${pct(s.accuracy)}</b> <span class="muted small">${s.wins} of ${s.n}${s.enough ? '' : ', too few to judge'}</span>`);
   const range = (s) => (s?.n ? `<span class="muted small detail"> Range ${pct(s.low)}–${pct(s.high)}</span>` : '');
   const row = (label, s) => `<tr><td>${label}</td><td>${acc(s)}${range(s)}</td></tr>`;
   const mini = (head, rows, cls2 = '') => `<div class="panel tr-mini ${cls2}"><h3>${head}</h3><table><tbody>${rows}</tbody></table></div>`;
 
-  const head = `<h1>${esc(title || `${name} Track Record`)}</h1>
-    <p class="sub">Every lean is saved before the game and graded after it. Nothing is edited later. A coin flip is 50%, and a 6-pick flex needs about ${pct(BE, 1)} per pick to break even.</p>`;
+  const head = `<div class="pagehead"><h1>${esc(title || `${name} Track Record`)}</h1>
+    <p class="key-line"><span>Saved before the game. Graded after it. Nothing edited.</span><span>6-pick flex breaks even at ${pct(BE, 1)} a pick</span></p></div>`;
   const wrap = (body) => { el.innerHTML = `<div class="tr-page">${head}${body}</div>`; };
   if (!track || !Array.isArray(track.plays)) { wrap('<div class="empty"><h3>No Track Record Yet</h3><p>The first leans are saved with the next data update, before their games start.</p></div>'); return; }
   const s = track.summary?.leagues?.[league] || null;
@@ -125,7 +134,7 @@ const noteLine = (p, esc) => (p.note ? `<div class="small muted tr-note">${esc(p
 function who(p, { league, esc, playerHref, faceFor }) {
   const name = `<b>${esc(p.player)}</b>`;
   const linked = p.league === league && playerHref && p.group ? `<a href="${playerHref({ id: p.playerId, group: p.group }, p.marketKey, p.line)}">${name}</a>` : name;
-  return `<div class="tr-who">${faceFor && p.playerId ? faceFor(p.league || league, p.playerId) : ''}${linked}<span class="muted small">${esc(p.team || '')}${p.opp ? ` ${p.home == null || p.home === p.team ? 'vs' : '@'} ${esc(p.opp)}` : ''}</span></div>`;
+  return `<div class="tr-who">${faceFor && p.playerId ? faceFor(p.league || league, p.playerId, p.player) : ''}${linked}<span class="muted small">${esc(p.team || '')}${p.opp ? ` ${p.home == null || p.home === p.team ? 'vs' : '@'} ${esc(p.opp)}` : ''}</span></div>`;
 }
 
 function entriesBlock(entries, note, ctx) {
@@ -143,14 +152,17 @@ function entriesBlock(entries, note, ctx) {
       <div class="tr-entry-head"><b>Entry ${esc(e.name)}</b> <span class="muted small">${esc(e.slate || LEAGUE_NAMES[e.league] || '')}</span> ${statusTag(e)}</div>
       ${e.theme ? `<div class="muted small tr-theme detail">${esc(e.theme)}</div>` : ''}
       ${payout(e)}
-      <ul class="tr-legs">${e.legs.map((l) => `<li class="tr-leg ${l.result}">${resultTag(l.result)} ${who({ ...l, league: e.league, group: e.league === 'mlb' ? null : 'all', home: null }, ctx)} <span class="tr-leg-pick">${pickText(l, ctx)}${noteLine(l, esc)}</span> <span class="tr-actual">${l.actual == null ? (l.result === 'void' ? '<span class="muted small">Did not play</span>' : '') : `<span class="muted small">Actual</span> <b>${esc(l.actual)}</b>`}</span></li>`).join('')}</ul>
+      <ul class="tr-legs">${e.legs.map((l) => `<li class="tr-leg ${l.result}">${resultTag(l.result)} ${who({ ...l, league: e.league, group: e.league === 'mlb' ? null : 'all', home: null }, ctx)} <span class="tr-leg-pick">${pickText(l, ctx)}${noteLine(l, esc)}</span> <span class="tr-actual">${l.actual == null ? (l.result === 'void' ? '<span class="muted small">Did not play</span>' : '') : `<span class="muted small">Actual</span> <b>${esc(l.actual)}</b>`}</span></li>`).join('')}${Number(e.lockedLegs) > 0 ? `<li class="tr-leg tr-leg-locked">${LOCK}<span>${plural(Number(e.lockedLegs), 'leg')} hidden until the ${Number(e.lockedLegs) === 1 ? 'game finishes' : 'games finish'}</span>${ctx.cta ? `<a class="link small" href="#/pricing">Premium</a>` : ''}</li>` : ''}</ul>
     </div>`).join('')}</div></section>`;
 }
 
 const KIND_ORDER = { staked: 0, top: 1, lean: 2 };
 
 function pendingBlock(plays, ctx) {
-  const { league, esc } = ctx;
+  const { league, esc, cta, lockedPending } = ctx;
+  // Open picks on locked games are held back from free visitors: say how many, once, with the way to see them.
+  const locked = lockedPending > 0 ? `<div class="tr-locked">${LOCK}<b>${lockedPending === 1 ? '1 open pick is Premium' : `${lockedPending} open picks are Premium`}</b><span>Each one shows here for everyone once its game is graded.</span>${cta ? `<a class="btn primary" href="${esc(cta.href)}">${esc(cta.label)}</a>` : ''}</div>` : '';
+  if (!plays.length && locked) return `<section class="tr-section"><h2>Waiting on Games</h2>${locked}</section>`;
   if (!plays.length) return `<section class="tr-section"><h2>Waiting on Games</h2><div class="empty"><h3>Nothing Waiting</h3><p>New ${LEAGUE_NAMES[league] || ''} leans are saved before each game, once lines are posted.</p></div></section>`;
   const sorted = [...plays].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || Date.parse(a.start) - Date.parse(b.start) || String(a.player).localeCompare(String(b.player)));
   const main = sorted.filter((p) => p.kind !== 'lean');
@@ -158,6 +170,7 @@ function pendingBlock(plays, ctx) {
   const tr = (p, extra = '') => `<tr${extra}><td class="small">${esc(when(p.start))}</td><td>${who(p, ctx)}</td><td>${pickText(p, ctx)}</td><td class="n price">${odds(p.price)}</td><td>${kindTag(p, ctx)}</td><td class="small tr-why detail">${esc(p.reasons?.[0]?.text || '')}</td></tr>`;
   return `<section class="tr-section">
     <h2>Waiting on Games <span class="muted small">${main.length} strongest, ${plays.length - main.length} other leans</span></h2>
+    ${locked}
     <div class="table-wrap tr-table"><table><thead><tr><th>Game</th><th>Player</th><th>Lean</th><th class="n">Price</th><th>Type</th><th class="detail">Main Reason</th></tr></thead><tbody>
     ${main.map((p) => tr(p)).join('') || '<tr><td colspan="6" class="muted small">None of the strongest cases are waiting.</td></tr>'}
     ${leans.map((p) => tr(p, ' class="detail"')).join('')}
