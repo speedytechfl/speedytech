@@ -88,6 +88,8 @@
 .adm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-top: var(--s3); }
 .adm-table { max-height: none; margin-bottom: var(--s2); } .adm-table td { vertical-align: middle; } .adm-table tr.off td { color: var(--faint); }
 .adm-note { white-space: normal; max-width: 260px; min-width: 120px; }
+/* A long email keeps to its column; the full address is its title. */
+.adm-mail { display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-weight: 600; }
 .btn.xs { height: 26px; padding: 0 var(--s2); font-size: var(--fs-sm); } .btn.xs.on { color: var(--over); border-color: var(--over-line); }
 .adm-rowacts { display: flex; gap: 6px; flex-wrap: wrap; white-space: normal; min-width: 300px; }
 .adm-search { display: flex; gap: var(--s2); margin-bottom: var(--s3); max-width: 460px; } .adm-search input { flex: 1; min-width: 0; height: var(--ctl); background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 0 var(--s3); outline: none; } .adm-search input:focus { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
@@ -102,4 +104,24 @@
   .pr-table td:first-child { width: auto; } .pr-table th:not(:first-child) { width: 76px; } .pr-some { font-size: var(--fs-sm); }
   .plan-top h2 { font-size: var(--fs-2xl); } .plan-acts .btn { flex: 1 1 100%; white-space: normal; height: auto; min-height: 44px; padding: 6px var(--s3); font-size: var(--fs-lg); }
   .adm-form .field { flex: 1 1 140px; } .adm-form > .btn { margin-top: 0; }
+  .btn.xs { height: 40px; padding: 0 var(--s3); font-size: var(--fs-md); }
+  .adm-pages { flex-wrap: wrap; justify-content: space-between; } .adm-search input, .adm-linkrow input { font-size: 16px; }
 }
+@media (max-width: 1000px) {
+  /* Users and Promo Codes: one card per row, every field labelled, the actions in sight. No sideways scrolling. */
+  .adm-table { overflow: visible; border: 0; border-radius: 0; background: none; }
+  .adm-table table, .adm-table tbody, .adm-table tr, .adm-table td { display: block; width: auto; }
+  .adm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .adm-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2) var(--s3); padding: var(--s3); margin-bottom: var(--s2); background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .adm-table tbody tr:hover td { background: none; }
+  .adm-table td { padding: 0; border: 0; white-space: normal; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+  .adm-table td[data-label]::before { content: attr(data-label); display: block; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+  .adm-table td.adm-main, .adm-table td.adm-rowacts, .adm-table td.adm-note { grid-column: 1 / -1; max-width: none; } .adm-table td.adm-note.none { display: none; }
+  .adm-table td.adm-main::before { content: none; } .adm-table td.adm-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); font-size: var(--fs-lg); }
+  .adm-mail { display: inline; max-width: none; overflow: visible; white-space: normal; } .adm-table .mono { font-size: var(--fs-md); }
+  .adm-table td.adm-main .btn { margin-left: auto; }
+  .adm-table td.adm-rowacts { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--hair); } .adm-rowacts .btn { flex: 1 1 calc(50% - var(--s2)); justify-content: center; }
+  .adm-table td.adm-acts-cell { align-self: end; } .adm-table td.adm-acts-cell .btn { width: 100%; justify-content: center; }
+}
+/* Between the cards and a wide screen: a shorter email column, so the row's buttons stay in sight. */
+@media (min-width: 1001px) and (max-width: 1180px) { .adm-mail { max-width: 170px; } .adm-rowacts { min-width: 290px; } }

@@ -136,15 +136,15 @@ function drawCodes() {
   const el = $('#adm-codes'); if (!el) return;
   const { esc } = cx, list = st.codes, k = st.kind;
   const table = !list ? (st.errors.codes ? '' : '<p class="muted">Loading…</p>') : !list.length ? '<p class="muted">No promo codes yet. Make the first one below.</p>'
-    : `<div class="table-wrap adm-table"><table><thead><tr><th>Code</th><th>Gives</th><th class="n">Redeemed</th><th>Expires</th><th>Note</th><th>Made</th><th class="c">Status</th><th></th></tr></thead><tbody>${list.map((c) => `<tr class="${c.active ? '' : 'off'}">
-      <td><b class="mono">${esc(c.code)}</b> <button type="button" class="btn xs" data-copy="${esc(c.code)}">Copy</button></td>
-      <td>${esc(codeValue(c))}</td>
-      <td class="n">${Number(c.redeemed) || 0} / ${c.maxRedemptions === null || c.maxRedemptions === undefined ? 'No Limit' : esc(c.maxRedemptions)}</td>
-      <td>${c.expiresAt ? esc(d(c.expiresAt)) : 'Never'}</td>
-      <td class="adm-note">${esc(c.note || '')}</td>
-      <td>${esc(d(c.createdAt))}</td>
-      <td class="c"><button type="button" class="btn xs ${c.active ? 'on' : ''}" data-toggle="${esc(c.id)}" data-active="${c.active ? '1' : '0'}" aria-pressed="${c.active ? 'true' : 'false'}">${c.active ? 'Active' : 'Off'}</button></td>
-      <td class="n"><button type="button" class="btn xs del" data-del="${esc(c.id)}" data-code="${esc(c.code)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`;
+    : `<div class="table-wrap adm-table"><table><thead><tr><th>Code</th><th>Gives</th><th class="n">Redeemed</th><th>Expires</th><th>Note</th><th>Made</th><th class="c">Status</th><th><span class="sr">Delete</span></th></tr></thead><tbody>${list.map((c) => `<tr class="${c.active ? '' : 'off'}">
+      <td class="adm-main" data-label="Code"><b class="mono">${esc(c.code)}</b> <button type="button" class="btn xs" data-copy="${esc(c.code)}">Copy</button></td>
+      <td data-label="Gives">${esc(codeValue(c))}</td>
+      <td class="n" data-label="Redeemed">${Number(c.redeemed) || 0} / ${c.maxRedemptions === null || c.maxRedemptions === undefined ? 'No Limit' : esc(c.maxRedemptions)}</td>
+      <td data-label="Expires">${c.expiresAt ? esc(d(c.expiresAt)) : 'Never'}</td>
+      <td class="adm-note${c.note ? '' : ' none'}" data-label="Note">${esc(c.note || '')}</td>
+      <td data-label="Made">${esc(d(c.createdAt))}</td>
+      <td class="c adm-acts-cell" data-label="Status"><button type="button" class="btn xs ${c.active ? 'on' : ''}" data-toggle="${esc(c.id)}" data-active="${c.active ? '1' : '0'}" aria-pressed="${c.active ? 'true' : 'false'}">${c.active ? 'Active' : 'Off'}</button></td>
+      <td class="n adm-acts-cell"><button type="button" class="btn xs del" data-del="${esc(c.id)}" data-code="${esc(c.code)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`;
   el.innerHTML = `${errLine('codes')}${table}<p class="fmsg" role="alert" id="codes-msg"></p>
   <h3>New Code</h3>
   <form id="f-code" class="adm-form" novalidate>
@@ -206,8 +206,8 @@ function drawUsers() {
   const link = st.link ? `<div class="adm-link"><label for="reset-url">One-time password link for ${esc(st.link.email)}. Valid 24 hours. Send it to them yourself.</label><div class="adm-linkrow"><input id="reset-url" type="text" readonly value="${esc(st.link.url)}"><button type="button" class="btn" data-copy="${esc(st.link.url)}">Copy</button><button type="button" class="btn" data-closelink="1">Done</button></div></div>` : '';
   const table = !r ? (st.errors.users ? '' : '<p class="muted">Loading…</p>') : !r.users?.length ? `<p class="muted">${st.q ? 'No user matches that search.' : 'No users yet.'}</p>`
     : `<div class="table-wrap adm-table"><table><thead><tr><th>Email</th><th>Plan</th><th>Joined</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody>${r.users.map((u) => `<tr>
-      <td><b>${esc(u.email)}</b>${u.admin ? ' <span class="tag b">Admin</span>' : ''}${u.id === mine ? ' <span class="tag ref">You</span>' : ''}</td>
-      <td>${esc(userPlan(u))}</td><td>${esc(d(u.createdAt))}</td><td>${esc(dt(u.lastSeenAt))}</td>
+      <td class="adm-main" data-label="Email"><b class="adm-mail" title="${esc(u.email)}">${esc(u.email)}</b>${u.admin ? ' <span class="tag b">Admin</span>' : ''}${u.id === mine ? ' <span class="tag ref">You</span>' : ''}</td>
+      <td data-label="Plan">${esc(userPlan(u))}</td><td data-label="Joined">${esc(d(u.createdAt))}</td><td data-label="Last Seen">${esc(dt(u.lastSeenAt))}</td>
       <td class="adm-rowacts" data-id="${esc(u.id)}" data-email="${esc(u.email)}"><button type="button" class="btn xs" data-act="grant">Grant Days</button><button type="button" class="btn xs" data-act="link">Password Reset Link</button><button type="button" class="btn xs" data-act="admin" data-admin="${u.admin ? '1' : '0'}">${u.admin ? 'Remove Admin' : 'Make Admin'}</button><button type="button" class="btn xs del" data-act="delete" ${u.id === mine ? 'disabled title="Delete your own account from the account page"' : ''}>Delete</button></td></tr>`).join('')}</tbody></table></div>
     <div class="adm-pages"><button type="button" class="btn xs" data-page="${r.page - 1}" ${r.page <= 1 ? 'disabled' : ''}>Previous</button><span class="muted small">Page ${Number(r.page) || 1} of ${Math.max(1, Number(r.pages) || 1)} · ${Number(r.total) || 0} ${Number(r.total) === 1 ? 'user' : 'users'}</span><button type="button" class="btn xs" data-page="${r.page + 1}" ${r.page >= r.pages ? 'disabled' : ''}>Next</button></div>`;
   const hadFocus = document.activeElement?.id === 'user-q';

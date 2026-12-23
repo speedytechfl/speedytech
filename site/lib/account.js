@@ -164,16 +164,17 @@ export function planBadge(m, now = Date.now()) {
 
 /**
  * The one call to action for someone who is not premium.
- * Signed out: start the trial (when the owner offers one). Signed in: upgrade. An account's trial
- * starts when the account is made and cannot be started later, so a signed-in user is never
- * told to start one.
+ * Signed out: start the trial (when the owner offers one), on the sign-up screen. Signed in: upgrade.
+ * An account's trial starts when the account is made and cannot be started later, so a signed-in
+ * user is never told to start one. Upgrade always opens Pricing: it says what Premium costs and
+ * how to get it today, whether or not card payments are switched on.
  */
 export function cta(m) {
   if (!m?.user) {
     const trial = (m?.plan?.trialDays ?? 0) > 0;
     return { kind: trial ? 'trial' : 'join', label: trial ? 'Start Free Trial' : 'Create Account', href: '#/account' };
   }
-  return { kind: 'upgrade', label: 'Upgrade', href: '#/account' };
+  return { kind: 'upgrade', label: 'Upgrade', href: '#/pricing' };
 }
 
 /** Free in backend mode: which slate games have their lines withheld. Set of game ids. */

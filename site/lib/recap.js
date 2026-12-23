@@ -17,6 +17,37 @@ export function gameIndex(h, id) {
   return h._gameIdx.get(String(id)) ?? -1;
 }
 
+/** Seconds as a game clock: 1884 -> "31:24". Anything but a whole number of seconds, 0 or more -> null. */
+export function clock(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0) return null;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Time of possession for one finished game (NFL; `tp` and `pl` on the game are [home, away]):
+ * { away: { team, secs, clock, plays, share }, home: { ... } }, or null when the game has no figure.
+ * `share` is that team's part of the two times in percent (the two add up to 100); `plays` is null when not stored.
+ */
+export function possession(game) {
+  const tp = game?.tp, pl = game?.pl;
+  if (!Array.isArray(tp) || tp.length !== 2 || !tp.every((v) => Number.isInteger(v) && v > 0)) return null;
+  const plays = Array.isArray(pl) && pl.length === 2 && pl.every((v) => Number.isInteger(v) && v > 0) ? pl : [null, null];
+  const homeShare = Math.round((tp[0] / (tp[0] + tp[1])) * 1000) / 10;
+  const side = (team, i, share) => ({ team, secs: tp[i], clock: clock(tp[i]), plays: plays[i], share });
+  return { away: side(game.a, 1, Math.round((100 - homeShare) * 10) / 10), home: side(game.h, 0, homeShare) };
+}
+
+/**
+ * One line for a player's game card: his team's time of possession, the opponent's in brackets,
+ * and his team's plays when stored: "Time of possession 31:24 (DET 28:36) · 68 plays". null when unknown.
+ */
+export function possessionNote(game, playerIsHome) {
+  const p = possession(game);
+  if (!p) return null;
+  const mine = playerIsHome ? p.home : p.away, theirs = playerIsHome ? p.away : p.home;
+  return `Time of possession ${mine.clock} (${theirs.team} ${theirs.clock})${mine.plays ? ` · ${mine.plays} plays` : ''}`;
+}
+
 /** The viewer's calendar day of a game: "2026-12-20". */
 export function localDay(iso) {
   const d = new Date(iso);

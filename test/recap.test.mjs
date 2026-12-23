@@ -221,3 +221,30 @@ test('recap: recent results are the last days of finished games, newest first, g
   assert.deepEqual(R.recentResults(h, { ...opts, skip: new Set(['g4', 'g3']) }).map((d) => d.games.length), [1, 1]);
   assert.deepEqual(R.recentResults(h, { ...opts, now: Date.parse('2027-03-01T00:00Z') }), []); // out of season: nothing to list
 });
+
+test('recap: seconds are shown as a game clock', () => {
+  assert.equal(R.clock(1884), '31:24');
+  assert.equal(R.clock(2057), '34:17');
+  assert.equal(R.clock(65), '1:05');
+  assert.equal(R.clock(0), '0:00');
+  assert.equal(R.clock(2211), '36:51'); // overtime runs past half an hour
+  for (const bad of [null, undefined, NaN, -1, 12.5, '1884', {}]) assert.equal(R.clock(bad), null);
+});
+
+test('recap: time of possession is split between the two teams, away first; absent or broken data is null', () => {
+  const g = { h: 'SEA', a: 'NE', hs: 13, as: 10, tp: [1543, 2057], pl: [48, 67] };
+  const p = R.possession(g);
+  assert.deepEqual(p.away, { team: 'NE', secs: 2057, clock: '34:17', plays: 67, share: 57.1 });
+  assert.deepEqual(p.home, { team: 'SEA', secs: 1543, clock: '25:43', plays: 48, share: 42.9 });
+  assert.equal(Math.round((p.away.share + p.home.share) * 10) / 10, 100);
+  assert.equal(R.possession({ h: 'SEA', a: 'NE', tp: [1543, 2057] }).home.plays, null);
+  for (const bad of [{ h: 'A', a: 'B' }, { tp: [1543] }, { tp: [1543, 0] }, { tp: ['25:43', '34:17'] }, { tp: [1543, null] }, null]) assert.equal(R.possession(bad), null);
+});
+
+test('recap: the game-card line gives the player\'s team first, the opponent in brackets, and plays when stored', () => {
+  const g = { h: 'SEA', a: 'NE', tp: [1543, 2057], pl: [48, 67] };
+  assert.equal(R.possessionNote(g, true), 'Time of possession 25:43 (NE 34:17) · 48 plays');
+  assert.equal(R.possessionNote(g, false), 'Time of possession 34:17 (SEA 25:43) · 67 plays');
+  assert.equal(R.possessionNote({ h: 'SEA', a: 'NE', tp: [1543, 2057] }, false), 'Time of possession 34:17 (SEA 25:43)');
+  assert.equal(R.possessionNote({ h: 'SEA', a: 'NE' }, true), null);
+});

@@ -46,6 +46,14 @@
 .rc-close { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6); margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--hair); }
 .rc-close label { display: block; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .rc-close b { font: 700 var(--fs-xl)/1.2 var(--display); margin-right: var(--s2); } .rc-close span { font-weight: 600; }
+/* Time of possession: one bar split between the two teams, away on the left like the score. */
+.rc-top { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--hair); }
+.rc-top label { display: block; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: var(--s1); }
+.rc-top-r { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s3); }
+.rc-top-t { display: flex; flex-direction: column; min-width: 0; } .rc-top-t.th { text-align: right; }
+.rc-top-t b { font: 700 var(--fs-xl)/1.2 var(--display); font-variant-numeric: tabular-nums; } .rc-top-t small { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.rc-top-bar { display: flex; gap: 2px; height: 14px; border-radius: var(--r-sm); overflow: hidden; }
+.rc-top-bar i { min-width: 3px; } .rc-top-bar .ta { background: var(--away); } .rc-top-bar .th { background: var(--home); }
 
 /* the four tiles double as the page's contents */
 .rc-jump { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); margin: var(--s3) 0 0; }

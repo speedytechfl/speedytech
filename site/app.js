@@ -9,7 +9,7 @@ import { renderAccount, renderPricing, renderReset } from './views/account.js';
 import { renderTerms, renderPrivacy } from './views/legal.js';
 import { startTheme } from './views/theme.js';
 import { renderRecap, recentResults } from './views/recap.js';
-import { gameIndex } from './lib/recap.js';
+import { gameIndex, possessionNote } from './lib/recap.js';
 
 // Stake suggestions stay off until the track record has enough graded picks to back them.
 // With this off the site shows a neutral price check instead of units, everywhere.
@@ -26,12 +26,19 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // Labels are Title Case; sentences stay sentence case. Table headers and tags are upper-cased in CSS.
 const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'per', 'the', 'to', 'vs', 'with']);
 const T = (s) => String(s).split(' ').map((w, i) => (i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w)).join(' ').replace(/([(-])([a-z])/g, (m, a, c) => a + c.toUpperCase());
+/** What a defense allows, to one decimal: the data keeps the full average ("allows 255.07 passing yards"), a sentence shows 255.1. Display only. */
+const r1 = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(1) : v);
+const allowed1 = (s) => s.replace(/\b(allow(?:s|ed)?) (\d+\.\d{2,})(?!\d)/gi, (m, w, v) => `${w} ${r1(Number(v))}`);
 /** Sentences written in the data layer, tidied for display: no dash asides, no arrows. */
-const plain = (s) => String(s ?? '').replace(/\s+—\s+/g, ': ').replace(/\s*→\s*/g, ' to ').replace(/[▲▼•]\s*/g, '');
+const plain = (s) => allowed1(String(s ?? '').replace(/\s+—\s+/g, ': ').replace(/\s*→\s*/g, ' to ').replace(/[▲▼•]\s*/g, ''));
 const sentence = (s) => { const t = plain(s).trim(); return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : ''; };
 const tri = (dir) => `<i class="tri ${dir > 0 ? 'up' : dir < 0 ? 'down' : 'flat'}"></i>`;
 const proCon = (why) => `<span class="reasons"><span class="over">${tri(1)}${why.pro}</span><span class="under">${tri(-1)}${why.con}</span></span>`;
 const empty = (title, text = '') => `<div class="empty"><h3>${title}</h3>${text ? `<p>${text}</p>` : ''}</div>`;
+/** No connection and no stored copy of this page: say so, and offer another try. */
+const offlineState = () => '<div class="empty offline"><h3>You\'re offline.</h3><p>Showing nothing saved yet. This page opens once it has loaded with a connection.</p><p class="empty-act"><button type="button" class="btn" data-retry>Retry</button></p></div>';
+/** A fetch that never reached a server (as opposed to a server that answered with an error). */
+const isOffline = (e) => navigator.onLine === false || /failed to fetch|networkerror|load failed/i.test(String(e?.message || ''));
 const SKELETON = '<div class="skeleton" aria-busy="true" aria-label="Loading"><i class="sk-title"></i><i class="sk-line"></i><i class="sk-bar"></i><i class="sk-block"></i></div>';
 // Times are shown in the viewer's own timezone, and say which one.
 /** `far`: a game past the slate, up to 10 days off. A weekday alone would be ambiguous, so the date goes with it. */
@@ -83,11 +90,12 @@ const gameLocked = (g) => isFree() && A.gameIsLocked(S.live, g, lockedIds());
 /** The call to action for a visitor who is not premium, and the line under it. */
 function ctaRow() {
   const c = A.cta(A.me()), out = !A.user();
-  return `<div class="cta-row"><a class="btn primary" href="${c.href}">${c.kind === 'upgrade' ? 'Upgrade to Premium' : c.label}</a>${out ? '<a class="btn" href="#/account?tab=signin">Sign In</a>' : ''}<a class="link small" href="#/pricing">Compare Free and Premium</a></div>`;
+  // Signed in, the button already goes to Pricing, so the second link to it is left out.
+  return `<div class="cta-row"><a class="btn primary" href="${c.href}">${c.kind === 'upgrade' ? 'Upgrade to Premium' : c.label}</a>${out ? '<a class="btn" href="#/account?tab=signin">Sign In</a>' : ''}${c.href === '#/pricing' ? '' : '<a class="link small" href="#/pricing">Compare Free and Premium</a>'}</div>`;
 }
 function ctaNote() {
   const pl = A.plan() || {}, c = A.cta(A.me());
-  return c.kind === 'trial' ? `${plural(pl.trialDays, 'day')} of Premium, free. No card needed.` : c.kind === 'join' ? 'An account is free. No card needed.' : `Premium is ${esc(pl.priceLabel || '')} a ${esc(pl.interval || 'month')}. Cancel any time. Have a promo code? Enter it on your account page.`;
+  return c.kind === 'trial' ? `${plural(pl.trialDays, 'day')} of Premium, free. No card needed.` : c.kind === 'join' ? 'An account is free. No card needed.' : `Premium is ${esc(pl.priceLabel || '')} a ${esc(pl.interval || 'month')}. Cancel any time. Have a promo code? Enter it on your <a class="link" href="#/account">account page</a>.`;
 }
 /** A whole page that belongs to Premium: what it does, and how to get it. */
 function lockScreen(title, what, points) {
@@ -118,7 +126,10 @@ function slotBar() {
   const c = slotCounts(), total = c.early + c.late + c.night, now = slotNow();
   if (!total) return '';
   const free = isFree();
-  return `<div class="slotbar${free ? ' locked' : ''}"><span class="lbl">Game Time</span><span class="seg">${[['all', 'All', 'All', 'Every game', total], ...SLOTS.map((x) => [...x, c[x[0]]])].map(([k, nfl, other, tip, n]) => `<button data-slot="${k}" class="${now === k ? 'on' : ''}" ${n && !(free && k !== 'all') ? '' : 'disabled'} data-tip="${free && k !== 'all' ? 'Game-window filters are part of Premium' : tip}">${S.league === 'nfl' ? nfl : other}<span class="n">${n}</span>${free && k !== 'all' ? LOCK : ''}</button>`).join('')}</span></div>`;
+  // Not premium: the windows are links to Pricing, not dead buttons. Phones show one lock by the label instead of one per window.
+  return `<div class="slotbar${free ? ' locked' : ''}"><span class="lbl">Game Time${free ? `<a class="sl-lock" href="#/pricing">${LOCK}Premium</a>` : ''}</span><span class="seg">${[['all', 'All', 'All', 'Every game', total], ...SLOTS.map((x) => [...x, c[x[0]]])].map(([k, nfl, other, tip, n]) => { const label = S.league === 'nfl' ? nfl : other; return free && k !== 'all'
+    ? `<a class="sl-opt" href="#/pricing" data-tip="Game-window filters are part of Premium" aria-label="${esc(`${label}, ${plural(n, 'game')}. Game-window filters are part of Premium.`)}">${label}<span class="n">${n}</span>${LOCK}</a>`
+    : `<button type="button" data-slot="${k}" class="${now === k ? 'on' : ''}" aria-pressed="${now === k}" ${n ? '' : 'disabled'} data-tip="${tip}">${label}<span class="n">${n}</span></button>`; }).join('')}</span></div>`;
 }
 document.addEventListener('click', (e) => { const b = e.target.closest?.('button[data-slot]'); if (!b || b.disabled) return; S.slot = b.dataset.slot; store.set('slot', S.slot); S.render?.(); });
 
@@ -169,14 +180,14 @@ function hrCell(st) {
   if (!st || st.rate === null) return '<span class="hr h-na">–</span>';
   const n = st.hits + st.misses, step = D.heatStep(st);
   if (step === null) return `<span class="hr h-na" data-tip="Over in ${st.hits} of ${plural(n, 'game')}. Too few to read anything into.">–<small>${st.hits}/${n}</small></span>`;
-  return `<span class="hr ${HEAT[step]}"><b>${Math.round(st.rate * 100)}<i>%</i></b><small>${st.hits}/${n}</small></span>`;
+  return `<span class="hr ${HEAT[step]}${`${st.hits}/${n}`.length >= 6 ? ' long' : ''}"><b>${Math.round(st.rate * 100)}<i>%</i></b><small>${st.hits}/${n}</small></span>`;
 }
 const rateKey = (st) => (st && st.rate !== null && st.hits + st.misses >= 3 ? st.rate : null);
 function rankCell(d, n) {
   if (!d) return '<span class="faint">–</span>';
   const q = (d[1] - 1) / Math.max(1, n - 1); // 0 = stingiest, 1 = most generous
   const c = q >= 0.8 ? 's2' : q >= 0.6 ? 's1' : q <= 0.2 ? 'sm2' : q <= 0.4 ? 'sm1' : '';
-  return `<span class="rank ${c}" data-tip="Allows ${d[0]} per game. Ranked ${d[1]} of ${n}, where 1 allows the least.">${d[1]}</span>`;
+  return `<span class="rank ${c}" data-tip="Allows ${r1(d[0])} per game. Ranked ${d[1]} of ${n}, where 1 allows the least.">${d[1]}</span>`;
 }
 /** His record at a line, said for the side in question: "Under 2.5 in 9 of 13". */
 const recordFor = (side, st, line) => `${side === 'under' ? 'Under' : 'Over'} ${line} in ${side === 'under' ? st.misses : st.hits} of ${st.hits + st.misses}`;
@@ -222,7 +233,7 @@ const ha = (home, opp) => `<span class="ha ${home ? 'h' : 'a'}"><i>${home ? 'HOM
 /** src = whose line this is ('book' or a pick'em app's name), so the chart can draw it in that platform's colour. */
 const playerHref = (p, m, line, src) => `#/${S.league || S.h?.league}/player/${p.group}/${p.id}/${m}${line !== undefined && line !== null ? `/${line}${src ? `/${encodeURIComponent(src)}` : ''}` : ''}`;
 const rowHref = (r) => playerHref(r.player, r.marketKey, r.line, r.app || (r.reference ? null : 'book'));
-const whoLine = (r, withLogo = true) => `${withLogo ? logo(r.player.t) : ''}${esc(r.player.t)}${r.player.p ? ` · ${esc(r.player.p)}` : ''}${r.opp ? ` · ${ha(r.isHome, r.opp)}` : ''}${r.game ? ` · ${esc(when(r.game.date, r.game.upcoming))}` : ''}`;
+const whoLine = (r, withLogo = true, withTime = true) => `${withLogo ? logo(r.player.t) : ''}${esc(r.player.t)}${r.player.p ? ` · ${esc(r.player.p)}` : ''}${r.opp ? ` · ${ha(r.isHome, r.opp)}` : ''}${r.game && withTime ? ` · ${esc(when(r.game.date, r.game.upcoming))}` : ''}`;
 
 // ---------- routing ----------
 const firstMarket = (p) => S.h.cfg.markets.find((m) => m.group === p.group).key;
@@ -288,7 +299,7 @@ async function route() {
   if (!S.meta) S.meta = await D.loadMeta().catch(() => null);
   // No data on the no-backend path. On a slow connection the session check may simply have timed out: ask once more, patiently.
   if (!S.meta && !A.isBackend() && !S.probed) { S.probed = true; if (await A.init({ timeout: 20000, again: true })) { D.useBackend(true); S.meta = await D.loadMeta().catch(() => null); } }
-  if (!S.meta) { app.innerHTML = empty('No Data Yet', 'The first update has not finished. Reload in a few minutes.'); return; }
+  if (!S.meta) { app.innerHTML = navigator.onLine === false ? offlineState() : empty('No Data Yet', 'The first update has not finished. Reload in a few minutes.'); return; }
   if (['tools', 'about'].includes(parts[0])) { S.league = null; S.view = parts[0]; S.render = parts[0] === 'tools' ? viewTools : viewAbout; chrome(); window.scrollTo(0, 0); S.render(); setTitle(MORE.find((x) => x[0] === S.view)[1]); renderTray(); return; }
   if (PAGES[parts[0]]) {
     // Account pages exist only with the backend. Without it they do not, and the link lands on the board.
@@ -316,7 +327,7 @@ async function route() {
   if (changed || !S.h) {
     app.innerHTML = SKELETON;
     try { [S.h, S.live] = await Promise.all([D.loadHistory(league), D.loadLive(league)]); }
-    catch (e) { app.innerHTML = empty(`${esc(LEAGUES[league].name)} Data Is Not Available Yet`, esc(e.message)); return; }
+    catch (e) { app.innerHTML = isOffline(e) ? offlineState() : empty(`${esc(LEAGUES[league].name)} Data Is Not Available Yet`, esc(e.message)); return; }
     if (S.league !== league) return;
     // The file says which plan it was cut for. If that is not the plan this page thinks it has (a trial ran out), ask again.
     if (A.isBackend() && S.live.access?.tier && S.live.access.tier !== A.access()?.tier) A.refresh().catch(() => {});
@@ -332,8 +343,8 @@ async function route() {
   const before = samePlayer ? $('.chartbox')?.getBoundingClientRect() : null;
   if (!samePlayer) window.scrollTo(0, 0);
   const drawn = S.render();
-  // The recap waits for the track record, so the page is not there to scroll until it arrives.
-  if (S.view === 'game') { const here = location.hash; await drawn; if (location.hash !== here) return; }
+  // The track record and the recap wait for a file, so the page is not there to scroll until it arrives.
+  if (drawn && typeof drawn.then === 'function') { const here = location.hash; await drawn; if (location.hash !== here) return; }
   if (S.view !== 'player' && (S.restore === location.hash || cameFromPlayer) && S.scrolls?.[location.hash]) window.scrollTo(0, S.scrolls[location.hash]);
   S.restore = null;
   if (samePlayer) {
@@ -433,7 +444,7 @@ async function viewHome() {
   const caps = [
     star ? ['Last 10 and Hit-Rate Ladder', 'His last 10 games drawn against the line, then how often he cleared it in each stretch of the season.', `${pick(star)}${last10(star, 320, 56)}${consLine(star)}${ladderRow(star, ['l5', 'l10', star.games > 20 ? 'l20' : 'split', 'season'])}`] : null,
     argued && reasons(argued).length ? ['Reasons For and Against', 'Form, role, teammates out, matchup, rest and price, each listed with the side it points to. You see why, not just a verdict.', `${pick(argued)}<ul class="hm-why">${reasons(argued).map((x) => `<li>${tri(x.dir)}<span><b>${esc(x.label)}</b> ${esc(first(plain(x.text)))}</span></li>`).join('')}</ul>`] : null,
-    matched ? ['Defense vs Position', 'What tonight\'s opponent has allowed to his position in this stat, ranked against the league.', `${pick(matched)}<div class="hm-dvp"><span class="hm-rank">${rankCell(matched.dvp, matched.dvpTeams)}<span class="muted small">of ${matched.dvpTeams}</span></span><span>${logo(matched.opp)}<b>${esc(matched.opp)}</b> allows <b>${matched.dvp[0]}</b> ${mlabel(matched.market)} per game to ${esc(cfg.dvp.bucketLabels[matched.bucket].toLowerCase())}. Rank 1 allows the least.</span></div><div class="hm-scale" aria-hidden="true"><i style="left:${((matched.dvp[1] - 1) / Math.max(1, matched.dvpTeams - 1) * 100).toFixed(1)}%"></i></div><div class="hm-scale-l"><span>Tough</span><span>Generous</span></div>`] : null,
+    matched ? ['Defense vs Position', 'What tonight\'s opponent has allowed to his position in this stat, ranked against the league.', `${pick(matched)}<div class="hm-dvp"><span class="hm-rank">${rankCell(matched.dvp, matched.dvpTeams)}<span class="muted small">of ${matched.dvpTeams}</span></span><span>${logo(matched.opp)}<b>${esc(matched.opp)}</b> allows <b>${r1(matched.dvp[0])}</b> ${mlabel(matched.market)} per game to ${esc(cfg.dvp.bucketLabels[matched.bucket].toLowerCase())}. Rank 1 allows the least.</span></div><div class="hm-scale" aria-hidden="true"><i style="left:${((matched.dvp[1] - 1) / Math.max(1, matched.dvpTeams - 1) * 100).toFixed(1)}%"></i></div><div class="hm-scale-l"><span>Tough</span><span>Generous</span></div>`] : null,
   ].filter(Boolean);
   // ---- the record so far: whatever it is ----
   const proof = all && all.n > 0
@@ -539,10 +550,16 @@ function viewBoard() {
     const body = `<span class="sg-top"><span class="sg-t">${g.state === 'in' ? 'Live' : esc(clockShort(g.date))}</span>${right}</span><span class="sg-team">${logo(g.away)}${esc(g.away)}</span>${odd('away')}<span class="sg-team">${logo(g.home)}${esc(g.home)}</span>${odd('home')}`;
     const label = `${g.away} at ${g.home}, ${when(g.date)}`;
     if (locked) return `<a class="sg locked" href="#/pricing" aria-label="${esc(`${label}. Premium game.`)}">${body}</a>`;
-    return `<button type="button" class="sg${b.game === g.id ? ' on' : ''}${t ? '' : ' idle'}" data-game="${g.id}" aria-pressed="${b.game === g.id}" ${t ? '' : 'disabled'} aria-label="${esc(`${label}. ${t ? plural(t.leans, 'lean') : 'No lines yet'}.`)}">${body}</button>`;
+    return `<button type="button" class="sg${b.game === g.id ? ' on' : ''}${winDate && g.date === winDate ? ' win' : ''}${t ? '' : ' idle'}" data-game="${g.id}" aria-pressed="${b.game === g.id}" ${t ? '' : 'disabled'} aria-label="${esc(`${label}. ${t ? plural(t.leans, 'lean') : 'No lines yet'}.`)}">${body}</button>`;
   };
   const allLeans = [...tally.values()].reduce((n, t) => n + t.leans, 0);
-  const slate = tiles.length ? `<div class="slate" id="slate" role="group" aria-label="Games">${tiles.length < 2 ? '' : `<button type="button" class="sg all${b.game === 'all' ? ' on' : ''}" data-game="all" aria-pressed="${b.game === 'all'}"><span class="sg-top"><span class="sg-t">Slate</span></span><b>All Games</b><span>${plural(allLeans, 'Lean')}</span></button>`}${tiles.map(tile).join('')}</div>` : '';
+  // A kickoff window: the first tile names the window and counts only its games, and each game in it is outlined.
+  const winDate = b.game.startsWith('slate:') ? b.game.slice(6) : null, winGames = winDate ? tiles.filter((g) => g.date === winDate) : [];
+  const winLeans = winGames.reduce((n, g) => n + (tally.get(g.id)?.leans || 0), 0);
+  const allTile = winDate
+    ? `<button type="button" class="sg all win" data-game="all" aria-pressed="false" aria-label="${esc(`Kickoff window ${when(winDate)}: ${plural(winGames.length, 'game')}, ${plural(winLeans, 'lean')}. Press for all games.`)}"><span class="sg-top"><span class="sg-t">Window</span></span><b>${esc(clockShort(winDate))}</b><span>${plural(winGames.length, 'Game')} · ${plural(winLeans, 'Lean')}</span></button>`
+    : `<button type="button" class="sg all${b.game === 'all' ? ' on' : ''}" data-game="all" aria-pressed="${b.game === 'all'}"><span class="sg-top"><span class="sg-t">Slate</span></span><b>All Games</b><span>${plural(allLeans, 'Lean')}</span></button>`;
+  const slate = tiles.length ? `<div class="slate" id="slate" role="group" aria-label="Games">${tiles.length < 2 ? '' : allTile}${tiles.map(tile).join('')}</div>` : '';
   // ---- one toolbar: source, stat, side, search, then the rare filters behind one button ----
   const sideSeg = [['all', 'All', nAll], ['over', 'Overs', nOver], ['under', 'Unders', nUnder]];
   const nFilt = (S.pop !== 'stars') + (b.game !== 'all') + (slotNow() !== 'all') + (b.minG > 0) + b.strong + b.healthy;
@@ -621,7 +638,7 @@ const miniCell = (w, r) => { const step = w.repeats ? null : D.heatStep(w.stats)
 /** The flags after a player's name: injury, roster status, role change, low-use games, a new quarterback. */
 const rowTags = (r) => `${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}${lowTag(r)}${r.newQB ? ` <span class="tag w" data-tip="${esc(`${r.newQB} is the likely quarterback and has not been ${r.player.t}'s main passer in any of this player's games. None of these hit rates were with him.`)}">New QB</span>` : ''}`;
 /** One quiet line under the name: team, position, opponent, start time (in the viewer's own time zone). */
-const metaLine = (r) => `${logo(r.player.t)}${esc(r.player.t)}${r.player.p ? `<span class="pos"> ${esc(r.player.p)}</span>` : ''}${r.opp ? ha(r.isHome, r.opp) : ''}${r.game ? `<span class="gt"${r.game.upcoming ? ` title="${esc(when(r.game.date, true))}"` : ''}>${esc(clockShort(r.game.date, r.game.upcoming))}</span>` : ''}`;
+const metaLine = (r) => `<span class="tm">${logo(r.player.t)}${esc(r.player.t)}${r.player.p ? `<span class="pos"> ${esc(r.player.p)}</span>` : ''}</span>${r.opp ? ha(r.isHome, r.opp) : ''}${r.game ? `<span class="gt"${r.game.upcoming ? ` title="${esc(when(r.game.date, true))}"` : ''}>${esc(clockShort(r.game.date, r.game.upcoming))}</span>` : ''}`;
 const whoCell = (r) => `<div class="who">${face(r.player)}<div class="pn"><a href="${rowHref(r)}">${esc(r.player.n)}</a>${rowTags(r)}</div><span class="meta">${metaLine(r)}</span></div>`;
 /** The prop itself, the same block on the table and the cards: lean tag, line, stat, and what the line did. */
 function propCell(r, priced) {
@@ -720,7 +737,7 @@ function legOf(r, side) {
   const want = side === 'over' ? 1 : -1, n = r.season.hits + r.season.misses, n5 = r.l5.hits + r.l5.misses;
   return { player: r.player.n, playerId: r.player.id, group: r.player.group, pos: r.player.p || '', team: r.player.t, opp: r.opp, home: r.isHome, gameId: r.game?.id ?? null, start: r.game?.date ?? r.lineRec?.start ?? null, marketKey: r.marketKey, market: r.market.label, line: r.line, side,
     seasonHit: `${r.season.hits}/${n} over`, l5Hit: `${r.l5.hits}/${n5} over`, lean: r.lean, reference: Boolean(r.reference),
-    reasons: r.why.list.filter((x) => x.dir === want && x.weight > 0).slice(0, 4).map((x) => `${x.label}: ${x.text}`) };
+    reasons: r.why.list.filter((x) => x.dir === want && x.weight > 0).slice(0, 4).map((x) => `${x.label}: ${plain(x.text)}`) };
 }
 let trayMsg = '';
 /** Add the row to the current entry, or remove it when that exact pick is already in. */
@@ -833,9 +850,9 @@ function viewPickem() {
     <span class="count">${manual ? plural(rows.length, 'prop') : `${plural(rows.length, 'line')}: ${differ} differ from the book, ${plural(picks, 'pick')}.`}</span>
   </div>
   ${old ? `<div class="banner"><b>Old lines, confirm in the app.</b> ${esc(app0)} lines were last pulled ${ago(api?.updatedAt)}${api?.updatedAt ? ` (${esc(clock(api.updatedAt))})` : ''}. ${api?.note ? esc(sentence(api.note)) : ''}</div>` : !manual ? `<p class="note above">${esc(app0)} lines pulled ${ago(api?.updatedAt)}${api?.updatedAt ? ` (${esc(clock(api.updatedAt))})` : ''}. Lines move during the day, so confirm in the app before you enter. ${api?.note ? esc(sentence(api.note)) : ''}</p>` : ''}
-  ${rows.length && PHONE.matches ? `<div class="pcards">${rows.slice(0, 150).map(pickCard(app0, manual, appName, old, be)).join('')}</div>${payNote}${sourceLine(manual ? ['stats', 'book'] : ['stats', 'book', 'apps'])}` : rows.length ? `<div class="table-wrap"><table><thead><tr><th class="sticky">Player</th><th>Stat</th><th class="c" data-tip="The line the app shows. Filled in when the app's lines are loaded. Type over it if your app shows something else.">${manual ? 'Your Line' : 'App Line'}</th><th class="n" data-tip="The sportsbook's main line for the same game">Book Line</th><th data-tip="How the app's line compares with the sportsbook's. A fact about the two numbers, not a pick.">Gap</th><th class="c" data-tip="From his record and the reasons at the app's line. Where the sportsbook prices this exact line, its fair chance can make a pick too.">Pick</th>${priced ? `<th class="n" data-tip="The sportsbook's chance for that side with its margin removed. Shown only when the sportsbook prices this exact line.">Fair Chance</th><th class="n" data-tip="Fair chance minus the ${pct(be, 1)} each pick needs in a ${esc(play.label)}">vs Break-Even</th>` : ''}<th class="c" data-tip="Wins, losses and ties at this line this season, for the picked side (the over when there is no pick)">Season W-L-T</th><th class="c">Last 10</th><th class="c detail" data-tip="How often he went over this line in his last 10">L10 Over</th>${apps.length > 1 && !manual ? '<th class="detail">Other Apps</th>' : ''}</tr></thead><tbody>
+  ${rows.length && PHONE.matches ? `<div class="pcards">${rows.slice(0, 150).map(pickCard(app0, manual, appName, old, be)).join('')}</div>${payNote}${sourceLine(manual ? ['stats', 'book'] : ['stats', 'book', 'apps'])}` : rows.length ? `<div class="table-wrap pk-table"><table><thead><tr><th class="sticky">Player</th><th>Stat</th><th class="c" data-tip="The line the app shows. Filled in when the app's lines are loaded. Type over it if your app shows something else.">${manual ? 'Your Line' : 'App Line'}</th><th class="n" data-tip="The sportsbook's main line for the same game">Book Line</th><th data-tip="How the app's line compares with the sportsbook's. A fact about the two numbers, not a pick.">Gap</th><th class="c" data-tip="From his record and the reasons at the app's line. Where the sportsbook prices this exact line, its fair chance can make a pick too.">Pick</th>${priced ? `<th class="n" data-tip="The sportsbook's chance for that side with its margin removed. Shown only when the sportsbook prices this exact line.">Fair Chance</th><th class="n" data-tip="Fair chance minus the ${pct(be, 1)} each pick needs in a ${esc(play.label)}">vs Break-Even</th>` : ''}<th class="c" data-tip="Wins, losses and ties at this line this season, for the picked side (the over when there is no pick)">Season W-L-T</th><th class="c">Last 10</th><th class="c detail" data-tip="How often he went over this line in his last 10">L10 Over</th>${apps.length > 1 && !manual ? '<th class="detail">Other Apps</th>' : ''}</tr></thead><tbody>
   ${rows.slice(0, 400).map(({ r, k, gid, typed, appLine, theirs, book, side, from, p, edge, season, others }) => { const gf = gapFacts(theirs, book, appName), line = theirs ?? book; return `<tr>
-    <td class="sticky"><a href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}"><div class="who">${face(r.player)}<b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}</b><span>${whoLine(r)}</span></div></a></td>
+    <td class="sticky"><a href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}"><div class="who">${face(r.player)}<div class="pn"><b title="${esc(r.player.n)}">${esc(r.player.n)}</b>${injTag(r.injury)}${rsTag(r.player)}${roleTag(r.player)}</div><span>${whoLine(r)}</span></div></a></td>
     <td>${mlabel(r.market)}</td>
     <td class="c"><input type="number" step="0.5" inputmode="decimal" class="theirs ${typed !== null ? 'typed' : ''}" data-k="${esc(k)}" data-gid="${esc(gid)}" value="${theirs ?? ''}" placeholder="${appLine ?? 'Line'}" aria-label="${esc(appName)} line for ${esc(r.player.n)}">${old && typed === null ? '<div><span class="tag w" data-tip="This line is from an old pull. Confirm it in the app.">Old Line</span></div>' : ''}</td>
     <td class="n">${book === null ? '<span class="faint" data-tip="The sportsbook has not posted this prop">–</span>' : `<b>${book}</b>`}</td>
@@ -857,7 +874,7 @@ function viewPickem() {
 const pickCard = (app0, manual, appName, old, be) => ({ r, k, gid, typed, appLine, theirs, book, side, p, edge, season }) => {
   const gf = gapFacts(theirs, book, appName), line = theirs ?? book;
   return `<div class="pcard pk ${side ? side[0] : ''}">
-  <div class="pc-top"><a class="who" href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}">${face(r.player)}<b>${esc(r.player.n)}${injTag(r.injury)}${rsTag(r.player)}</b><span>${whoLine(r, false)}</span></a>${side ? `<span class="tag ${side[0]}">${side}</span>` : '<span class="tag ref">No Pick</span>'}</div>
+  <div class="pc-top"><a class="who" href="${playerHref(r.player, r.marketKey, line, typed === null && !manual ? app0 : theirs === book ? 'book' : null)}">${face(r.player)}<div class="pn"><b>${esc(r.player.n)}</b>${injTag(r.injury)}${rsTag(r.player)}</div><span class="meta">${whoLine(r, false, false)}${r.game ? `<span class="pk-when">${esc(when(r.game.date, r.game.upcoming))}</span>` : ''}</span></a>${side ? `<span class="tag ${side[0]}">${side}</span>` : '<span class="tag ref">No Pick</span>'}</div>
   <div class="pk-lines"><label>${manual ? 'Your Line' : `${esc(appShort(app0))} Line`}<input type="number" step="0.5" inputmode="decimal" class="theirs ${typed !== null ? 'typed' : ''}" data-k="${esc(k)}" data-gid="${esc(gid)}" value="${theirs ?? ''}" placeholder="${appLine ?? 'Line'}" aria-label="${esc(appName)} line for ${esc(r.player.n)}"></label><div><b>${mlabel(r.market)}</b><div class="small muted">Book ${book ?? 'not posted'}${old && typed === null ? ' · <span class="warn">Old line, confirm in the app</span>' : ''}</div></div></div>
   ${theirs !== null && book !== null ? `<div class="small gapcell">${gf.head}${gf.notes.map((n) => `<div class="move">${esc(n)}</div>`).join('')}</div>` : ''}
   ${spark(r.player, r.marketKey, line, 10, 300, 34, typed === null && !manual ? appStyle(app0)[0] : '')}
@@ -870,7 +887,7 @@ function viewGames() {
   // Upcoming and live games first, finished games last.
   const games = S.live.slate.filter(inSlot).sort((x, y) => (x.state === 'post') - (y.state === 'post') || x.date.localeCompare(y.date));
   const shown = new Set(); // finished games with a card here, so Recent Results does not list them twice
-  const side = (g, t, rec, score, ml) => `<div class="team">${S.h.teams[t]?.logo ? `<img src="${esc(S.h.teams[t].logo)}" alt="" onerror="this.remove()">` : ''}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price">${odds(ml)}</span>` : ''}</div>`;
+  const side = (g, t, rec, score, ml) => `<div class="team">${logo(t) || '<i class="logo"></i>'}${esc(S.h.teams[t]?.name || t)} <span class="rec">${esc(rec || '')}</span>${g.state !== 'pre' && score !== null ? `<span class="score">${score}</span>` : ml !== null && ml !== undefined ? `<span class="score price">${odds(ml)}</span>` : ''}</div>`;
   const mv = (cur, open, fmt = (x) => x) => (open !== null && open !== undefined && cur !== null && open !== cur ? `<div class="move">Opened ${fmt(open)}</div>` : '');
   app.innerHTML = `${stateBanner()}<div class="pagehead"><h1>${LEAGUES[S.league].name} Games &amp; Odds</h1><p class="key-line"><span><i class="sw o"></i>Nothing Unusual</span><span><i class="sw u"></i>Check Before Betting</span><span>Checks on injuries, rest, weather and line moves. Not predictions.</span></p></div>${slotBar()}
   ${games.length ? `<div class="grid g2">${games.map((g) => {
@@ -1198,6 +1215,11 @@ function bars(items, { line, avg = null, label = '', aria = '' }) {
   const { top, ticks } = axis(Math.max(line ?? 0, ...items.map((x) => x.v), 1) * 1.04);
   const y = (v) => T0 + (H - T0 - B) * (1 - v / top), step = (W - L - R) / n, bw = Math.min(phone ? 30 : 56, step * 0.7);
   const labels = step >= (phone ? 34 : 44), vals = step >= (phone ? 24 : 30), ly = y(line);
+  // A phone has no room for "vs IND" under every bar: home and away are already colour-coded, so only "@" stays.
+  // Where two neighbours would still touch, every other bar is labelled, counting back from the newest.
+  const tk = (x) => (phone ? String(x.tick).replace(/^vs\s+/, '') : x.tick), tw = (x) => tk(x).length * 7.9;
+  const tight = phone && items.some((x, i) => i && (tw(x) + tw(items[i - 1])) / 2 + 3 > step);
+  const tickOn = (i) => !tight || (n - 1 - i) % 2 === 0;
   const at = (i) => L + step * i + step / 2, barTop = (x) => Math.min(y(x.v), y(0) - 2);
   // Bars, then the light casing under the line (Day only: dark dashes on dark bars need it), then the numbers.
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
@@ -1206,7 +1228,7 @@ function bars(items, { line, avg = null, label = '', aria = '' }) {
     return `<rect class="bar" x="${cx - bw / 2}" y="${t}" width="${bw}" height="${y(0) - t}" rx="3" fill="${c}"${x.low ? ' opacity=".4"' : ''} ${x.attr}/>`; }).join('')}
   <line class="ln-case" x1="${L}" x2="${W - R}" y1="${ly}" y2="${ly}"/>
   ${items.map((x, i) => { const cx = at(i), t = barTop(x);
-    return `${vals ? `<text class="val" x="${cx}" y="${t - 5}" text-anchor="middle">${f1(x.v)}</text>` : ''}${labels ? `<text x="${cx}" y="${H - B + 16}" text-anchor="middle" class="${x.tickCls}">${esc(x.tick)}</text><text class="hov" ${x.attr} x="${cx}" y="${H - B + 31}" text-anchor="middle">${esc(x.sub)}</text>` : ''}`; }).join('')}
+    return `${vals ? `<text class="val" x="${cx}" y="${t - 5}" text-anchor="middle">${f1(x.v)}</text>` : ''}${labels ? `${tickOn(i) ? `<text x="${cx}" y="${H - B + 16}" text-anchor="middle" class="${x.tickCls}">${esc(tk(x))}</text>` : ''}<text class="hov" ${x.attr} x="${cx}" y="${H - B + 31}" text-anchor="middle">${esc(x.sub)}</text>` : ''}`; }).join('')}
   ${avg !== null ? `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(avg)}" y2="${y(avg)}"/>` : ''}
   <line class="ln" x1="${L}" x2="${W - R}" y1="${ly}" y2="${ly}"/>${phone ? `<text class="lnlabel" x="${W - R}" y="14" text-anchor="end">${esc(label)}</text>` : `<text class="lnlabel" x="${W - R + 8}" y="${ly + 4}">${esc(label)}</text>`}</svg>`;
 }
@@ -1294,9 +1316,11 @@ search.oninput = () => {
 search.onfocus = () => { if (!S.h && !S.league) { const lg = store.get('league', 'nfl'); Promise.all([D.loadHistory(lg), D.loadLive(lg)]).then(([h, l]) => { if (!S.h) { S.h = h; S.live = l; } }).catch(() => {}); } };
 search.onkeydown = (e) => { if (e.key === 'Enter' && results.firstChild) { location.hash = results.firstChild.getAttribute('href'); search.blur(); } if (e.key === 'Escape') search.blur(); };
 search.onblur = () => setTimeout(() => { results.hidden = true; search.value = ''; }, 180);
-const tip = $('#tip');
+const tip = $('#tip'), NO_HOVER = window.matchMedia('(hover: none)');
 function showTip(e) {
   const t = e.target.closest ? e.target : e.target.parentElement;
+  // On a touch screen a tap on a control does its job; the tip would only cover what is around it.
+  if (NO_HOVER.matches && t?.closest?.('button, a, input, select')) { tip.hidden = true; return; }
   const og = t?.closest?.('[data-og]'), gEl = og ? null : t?.closest?.('[data-gi],[data-gx]');
   const el = og || gEl || t?.closest?.('[data-tip]');
   if (!el) { tip.hidden = true; return; }
@@ -1313,7 +1337,7 @@ function showTip(e) {
     const x = gEl.dataset.gx !== undefined ? list.find((y) => String(y.gi) === gEl.dataset.gx) : list[Number(gEl.dataset.gi)];
     if (!x) { tip.hidden = true; return; }
     const c = D.gameContext(S.h, p, mk, x, ln === '' ? null : Number(ln));
-    tip.innerHTML = `<div class="gc-h"><b>${esc(new Date(c.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} ${ha(c.home, c.opp)}</b><span>${esc(c.result)}</span></div><div class="gc-v"><b class="${c.outcome || ''}">${f1(c.value)}</b> ${esc(T(c.label))}${c.outcome ? ` <span class="tag ${c.outcome === 'over' ? 'o' : c.outcome === 'under' ? 'u' : 'ref'}">${c.outcome === 'push' ? 'Tie' : c.outcome} ${c.line}</span>` : ''}</div><div class="gc-s">${c.statLine.map(esc).join(' · ')}</div>${c.notes.length ? `<ul class="gc-n">${c.notes.map((n) => `<li>${esc(plain(n))}</li>`).join('')}</ul>` : ''}`;
+    tip.innerHTML = `<div class="gc-h"><b>${esc(new Date(c.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} ${ha(c.home, c.opp)}</b><span>${esc(c.result)}</span></div><div class="gc-v"><b class="${c.outcome || ''}">${f1(c.value)}</b> ${esc(T(c.label))}${c.outcome ? ` <span class="tag ${c.outcome === 'over' ? 'o' : c.outcome === 'under' ? 'u' : 'ref'}">${c.outcome === 'push' ? 'Tie' : c.outcome} ${c.line}</span>` : ''}</div><div class="gc-s">${c.statLine.map(esc).join(' · ')}</div>${possessionNote(x.game, c.home) ? `<div class="gc-s gc-top">${esc(possessionNote(x.game, c.home))}</div>` : ''}${c.notes.length ? `<ul class="gc-n">${c.notes.map((n) => `<li>${esc(plain(n))}</li>`).join('')}</ul>` : ''}`;
     tip.classList.add('wide');
   } else { tip.textContent = el.dataset.tip; tip.classList.remove('wide'); }
   tip.hidden = false;
@@ -1322,7 +1346,7 @@ function showTip(e) {
 }
 document.addEventListener('mousemove', showTip);
 // Touch screens have no hover: a tap opens the same card, and the next tap elsewhere closes it.
-document.addEventListener('click', (e) => { if (window.matchMedia('(hover: none)').matches) setTimeout(() => showTip(e), 0); });
+document.addEventListener('click', (e) => { if (NO_HOVER.matches) setTimeout(() => showTip(e), 0); });
 document.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
 
 let meAt = Date.now();
@@ -1347,6 +1371,8 @@ setInterval(refresh, 60000);
 setInterval(freshness, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 document.addEventListener('click', (ev) => { const a = ev.target.closest('a[data-back]'); if (a) { ev.preventDefault(); goBack(); } });
+document.addEventListener('click', (ev) => { const b = ev.target.closest?.('button[data-retry]'); if (!b) return; b.disabled = true; app.innerHTML = SKELETON; route(); });
+window.addEventListener('online', () => { if ($('#app .offline')) route(); });
 window.addEventListener('hashchange', route);
 route();
 

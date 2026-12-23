@@ -307,10 +307,11 @@ export function renderPricing(el, ctx) {
   const mark = (v) => (v === true ? '<i class="yes" aria-hidden="true"></i><span class="sr">Included</span>' : v ? `<span class="pr-some">${v}</span>` : '<i class="no" aria-hidden="true"></i><span class="sr">Not included</span>');
   const premiumAct = premium
     ? `<a class="btn big" href="#/account">${a.reason === 'trial' ? 'You Are on the Trial · Manage Plan' : 'You Have Premium · Manage Plan'}</a>`
-    : u ? '<a class="btn primary big" href="#/account">Upgrade to Premium</a>'
+    // Signed in and free. Card payments on: the account page has the checkout button. Off: a promo code is the way in, so say that.
+    : u ? (pl.paymentsOn ? '<a class="btn primary big" href="#/account">Upgrade to Premium</a>' : '<a class="btn primary big" href="#/account">Enter a Promo Code</a>')
       : `<a class="btn primary big" href="#/account">${c.label}</a>`;
   const under = premium ? (a.reason === 'trial' ? 'Upgrade from your account page whenever you like. Nothing is charged when the trial ends.' : '')
-    : u ? `${pl.paymentsOn ? 'Pay by card through Stripe.' : 'Card payments open soon.'} Have a promo code? Enter it on your account page.`
+    : u ? (pl.paymentsOn ? 'Pay by card through Stripe, from your account page. Have a promo code? Enter it there too.' : 'Card payments open soon. Until then a promo code gives you Premium: enter it on your account page.')
       : trial ? `${cap(dayWord(pl.trialDays))} of Premium, free. No card needed. Nothing is charged when it ends.` : 'An account is free. No card needed.';
   el.innerHTML = `<div class="pricing">
     <h1>Pricing</h1>
